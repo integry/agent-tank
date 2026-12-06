@@ -1,5 +1,6 @@
 const { execSync } = require('node:child_process');
 const logger = require('./logger.js');
+const { resolveOpenCodeGoKey } = require('./agents/opencode.js');
 
 async function discoverAgents() {
   const found = [];
@@ -42,6 +43,12 @@ async function discoverAgents() {
       logger.success('✅ Codex CLI detected (version unknown)');
     }
     found.push('codex');
+  }
+
+  // Check for OpenCode Go subscription key
+  if (resolveOpenCodeGoKey()) {
+    logger.success('✅ OpenCode Go credentials detected');
+    found.push('opencode');
   }
 
   return found;

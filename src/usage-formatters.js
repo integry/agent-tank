@@ -4,9 +4,10 @@ const { formatPaceWarning } = require('./pace-evaluator');
 // Cycle duration constants in seconds
 const CYCLE_DURATIONS = {
   session: 5 * 60 * 60,        // 5 hours = 18000 seconds
-  sessionAgy: 24 * 60 * 60, // 24 hours = 86400 seconds
+  sessionAgy: 24 * 60 * 60,    // 24 hours = 86400 seconds
   weekly: 7 * 24 * 60 * 60,    // 7 days = 604800 seconds
-  fiveHour: 5 * 60 * 60        // 5 hours = 18000 seconds
+  fiveHour: 5 * 60 * 60,       // 5 hours = 18000 seconds
+  monthly: 30 * 24 * 60 * 60,  // 30 days = 2592000 seconds
 };
 
 // Parse "Resets in" time string to seconds
