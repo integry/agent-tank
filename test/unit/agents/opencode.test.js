@@ -1,10 +1,12 @@
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const {
   OpenCodeAgent,
   OPENCODE_GO_USAGE_URL,
   candidateAuthPaths,
+  defaultHttpGet,
   formatResetsIn,
   parseOpenCodeUsagePayload,
   resolveOpenCodeGoKey,
@@ -277,5 +279,80 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       expect(html).not.toContain('5h limit');
       expect(html).not.toContain('data-metric-id="opencode-weekly"');
     });
+  });
+});
+
+describe('defaultHttpGet', () => {
+  let server;
+  let baseUrl;
+  let handler;
+  let sockets;
+
+  beforeEach(async () => {
+    sockets = new Set();
+    server = http.createServer((req, res) => handler(req, res));
+    server.on('connection', (socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}/usage`;
+  });
+
+  afterEach(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise(resolve => server.close(resolve));
+  });
+
+  it('resolves with status code and full body for a complete response', async () => {
+    handler = (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    };
+
+    const result = await defaultHttpGet(baseUrl, { Accept: 'application/json' }, 2000);
+
+    expect(result).toEqual({ statusCode: 200, body: '{"ok":true}' });
+  });
+
+  it('rejects when the connection closes short of Content-Length', async () => {
+    handler = (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100' });
+      res.write('{"usage":', () => res.socket.destroy());
+    };
+
+    await expect(defaultHttpGet(baseUrl, {}, 2000)).rejects.toThrow();
+  });
+
+  it('rejects when a chunked response is closed before its terminating chunk', async () => {
+    handler = (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"usage":', () => res.socket.destroy());
+    };
+
+    await expect(defaultHttpGet(baseUrl, {}, 2000)).rejects.toThrow();
+  });
+
+  it('lets OpenCodeAgent.refresh() settle with an error on a truncated response', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-trunc-'));
+    try {
+      fs.writeFileSync(
+        path.join(tmp, 'auth.json'),
+        JSON.stringify({ 'opencode-go': { type: 'api', key: 'oc-go-trunc-key' } })
+      );
+      handler = (req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100' });
+        res.write('{"usage":', () => res.socket.destroy());
+      };
+      const agent = new OpenCodeAgent({ configPath: tmp, usageUrl: baseUrl });
+
+      await agent.refresh();
+
+      expect(agent.isRefreshing).toBe(false);
+      expect(agent.error).toBe('OpenCode Go usage response ended before completion');
+      expect(agent.usage).toBeNull();
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

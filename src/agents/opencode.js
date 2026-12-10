@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const http = require('node:http');
 const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
@@ -22,14 +23,42 @@ function formatResetsIn(resetsAtIso, nowMs = Date.now()) {
   return `${mins}m`;
 }
 
+/**
+ * GET a URL and buffer the response body. Always settles: rejects on request
+ * errors, idle timeouts, and responses that close before the body completes
+ * (truncated Content-Length or unterminated chunked encoding), which Node
+ * reports via `aborted`/`close` on the response rather than `end` or a
+ * request `error`.
+ * @param {string} url
+ * @param {Object} headers
+ * @param {number} [timeoutMs]
+ * @returns {Promise<{statusCode: number, body: string}>}
+ */
 function defaultHttpGet(url, headers, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const transport = new URL(url).protocol === 'http:' ? http : https;
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers, timeout: timeoutMs }, (res) => {
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+    const req = transport.get(url, { headers, timeout: timeoutMs }, (res) => {
       let body = '';
+      const fail = () => settle(reject, new Error('OpenCode Go usage response ended before completion'));
+      res.setEncoding('utf8');
       res.on('data', (chunk) => { body += chunk; });
-      res.on('end', () => resolve({ statusCode: res.statusCode || 0, body }));
+      res.on('end', () => {
+        if (res.complete) settle(resolve, { statusCode: res.statusCode || 0, body });
+        else fail();
+      });
+      res.on('aborted', fail);
+      res.on('error', (err) => settle(reject, err));
+      res.on('close', () => {
+        if (!res.complete) fail();
+      });
     });
-    req.on('error', reject);
+    req.on('error', (err) => settle(reject, err));
     req.on('timeout', () => {
       req.destroy(new Error('OpenCode Go usage request timed out'));
     });
@@ -217,6 +246,7 @@ module.exports = {
   OpenCodeAgent,
   OPENCODE_GO_USAGE_URL,
   candidateAuthPaths,
+  defaultHttpGet,
   formatResetsIn,
   parseOpenCodeUsagePayload,
   resolveOpenCodeGoKey,
