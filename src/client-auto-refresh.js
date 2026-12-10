@@ -165,6 +165,8 @@ ${metricExtractors}
             metrics = extractAgyMetrics(agentData.usage, agentName);
           } else if (provider === 'codex') {
             metrics = extractCodexMetrics(agentData.usage, agentName);
+          } else if (provider === 'opencode') {
+            metrics = extractOpenCodeMetrics(agentData.usage, agentName);
           }
 
           // Update DOM for each metric

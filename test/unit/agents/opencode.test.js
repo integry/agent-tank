@@ -10,6 +10,7 @@ const {
   resolveOpenCodeGoKey,
 } = require('../../../src/agents/opencode');
 const { normalizeAgentStatus } = require('../../../src/usage-normalizer');
+const { formatUsage } = require('../../../src/usage-formatters');
 const { extractUsageMetrics } = require('../../../src/snapshot-metrics');
 const { normalizeAgentSpecs } = require('../../../src/agent-config');
 
@@ -45,20 +46,56 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       expect(resolveOpenCodeGoKey({ configPath: tmpDir, env: {} })).toBe('go-key-123');
     });
 
-    it('resolves sibling .local/share/opencode/auth.json when configPath points to .config/opencode', () => {
-      const fakeHome = path.join(tmpDir, 'home');
-      const cfgDir = path.join(fakeHome, '.config', 'opencode');
-      const dataDir = path.join(fakeHome, '.local', 'share', 'opencode');
-      fs.mkdirSync(cfgDir, { recursive: true });
-      fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(dataDir, 'auth.json'),
-        JSON.stringify({ 'opencode-go': { type: 'api', key: 'sibling-key' } })
-      );
+    describe('sibling data directory for an XDG config layout', () => {
+      let fakeHome;
+      let cfgDir;
+      let siblingAuth;
+      let isolatedEnv;
 
-      const candidates = candidateAuthPaths(cfgDir, { XDG_DATA_HOME: path.join(tmpDir, 'empty') });
-      expect(candidates.some(p => p.endsWith(path.join('opencode', 'auth.json')))).toBe(true);
-      expect(resolveOpenCodeGoKey({ configPath: path.join(fakeHome, '.config'), env: {} })).toBe('sibling-key');
+      beforeEach(() => {
+        fakeHome = path.join(tmpDir, 'account');
+        cfgDir = path.join(fakeHome, '.config', 'opencode');
+        const dataDir = path.join(fakeHome, '.local', 'share', 'opencode');
+        siblingAuth = path.join(dataDir, 'auth.json');
+        fs.mkdirSync(cfgDir, { recursive: true });
+        fs.mkdirSync(dataDir, { recursive: true });
+        fs.writeFileSync(siblingAuth, JSON.stringify({ 'opencode-go': { type: 'api', key: 'sibling-key' } }));
+        // Point the global fallback at an empty directory so only the sibling can match.
+        isolatedEnv = { XDG_DATA_HOME: path.join(tmpDir, 'empty-global') };
+      });
+
+      it('lists <home>/.local/share/opencode/auth.json for configPath <home>/.config/opencode', () => {
+        expect(candidateAuthPaths(cfgDir, isolatedEnv)).toEqual([
+          path.join(cfgDir, 'auth.json'),
+          siblingAuth,
+          path.join(tmpDir, 'empty-global', 'opencode', 'auth.json'),
+        ]);
+      });
+
+      it('returns the sibling key for configPath <home>/.config/opencode', () => {
+        expect(resolveOpenCodeGoKey({ configPath: cfgDir, env: isolatedEnv })).toBe('sibling-key');
+      });
+
+      it('prefers configPath/auth.json over the sibling data directory', () => {
+        fs.writeFileSync(
+          path.join(cfgDir, 'auth.json'),
+          JSON.stringify({ 'opencode-go': { type: 'api', key: 'direct-key' } })
+        );
+        expect(resolveOpenCodeGoKey({ configPath: cfgDir, env: isolatedEnv })).toBe('direct-key');
+      });
+
+      it('also resolves the sibling when configPath is <home>/.config itself', () => {
+        const configHome = path.join(fakeHome, '.config');
+        expect(candidateAuthPaths(configHome, isolatedEnv)).toContain(siblingAuth);
+        expect(resolveOpenCodeGoKey({ configPath: configHome, env: isolatedEnv })).toBe('sibling-key');
+      });
+
+      it('adds no sibling candidate for a configPath outside a .config directory', () => {
+        expect(candidateAuthPaths(tmpDir, isolatedEnv)).toEqual([
+          path.join(tmpDir, 'auth.json'),
+          path.join(tmpDir, 'empty-global', 'opencode', 'auth.json'),
+        ]);
+      });
     });
 
     it('returns null when no opencode-go key is present', () => {
@@ -194,6 +231,51 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       const [spec] = normalizeAgentSpecs([{ provider: 'opencode', id: 'opencode', configPath: tmpDir }]);
       expect(spec.provider).toBe('opencode');
       expect(spec.id).toBe('opencode');
+    });
+  });
+  describe('dashboard rendering', () => {
+    const nowMs = Date.parse('2026-12-10T12:00:00Z');
+    const usage = parseOpenCodeUsagePayload({
+      usage: {
+        rolling: { percent: 42, resetsAt: '2026-12-10T14:30:00Z' },
+        weekly: { percent: 10, resetsAt: '2026-12-13T12:00:00Z' },
+        monthly: { percent: 75.5, resetsAt: '2026-12-25T12:00:00Z' },
+      },
+    }, nowMs);
+
+    it('renders all three quota windows instead of the empty-data fallback', () => {
+      const html = formatUsage('opencode', usage, { agentId: 'opencode' });
+
+      expect(html).not.toContain('No usage data');
+      expect(html).toContain('data-metric-id="opencode-5h"');
+      expect(html).toContain('data-metric-id="opencode-weekly"');
+      expect(html).toContain('data-metric-id="opencode-monthly"');
+      expect(html).toContain('<span class="usage-percent">42</span>');
+      expect(html).toContain('<span class="usage-percent">10</span>');
+      expect(html).toContain('<span class="usage-percent">75.5</span>');
+    });
+
+    it('renders reset information for each window', () => {
+      const html = formatUsage('opencode', usage, { agentId: 'opencode' });
+
+      expect(html).toContain('2h 30m');
+      expect(html).toContain('3d');
+      expect(html).toContain('15d');
+      expect(html).toContain('title="2026-12-25T12:00:00Z"');
+      expect(html.match(/time-progress-bar/g)).toHaveLength(3);
+    });
+
+    it('scopes metric ids to the configured account id', () => {
+      const html = formatUsage('opencode', usage, { agentId: 'work-go' });
+      expect(html).toContain('data-metric-id="work-go-monthly"');
+      expect(html).not.toContain('data-metric-id="opencode-monthly"');
+    });
+
+    it('renders only the windows present in the response', () => {
+      const html = formatUsage('opencode', { monthly: usage.monthly }, { agentId: 'opencode' });
+      expect(html).toContain('Monthly');
+      expect(html).not.toContain('5h limit');
+      expect(html).not.toContain('data-metric-id="opencode-weekly"');
     });
   });
 });

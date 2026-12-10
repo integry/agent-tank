@@ -238,6 +238,34 @@ function formatCodexUsage(usage, agentId = 'codex') {
 }
 
 /**
+ * OpenCode Go quota windows, rendered in display order with their cycle.
+ * Metric ids are shared with the client-side auto-refresh extractor.
+ */
+const OPENCODE_WINDOWS = [
+  { key: 'fiveHour', label: '5h limit', slug: '5h', cycle: 'fiveHour' },
+  { key: 'weekly', label: 'Weekly', slug: 'weekly', cycle: 'weekly' },
+  { key: 'monthly', label: 'Monthly', slug: 'monthly', cycle: 'monthly' },
+];
+
+function formatOpenCodeUsage(usage, agentId = 'opencode') {
+  let html = '';
+  for (const { key, label, slug, cycle } of OPENCODE_WINDOWS) {
+    const data = usage[key];
+    if (!data) continue;
+    const percent = data.percentUsed ?? 0;
+    const isZero = percent === 0;
+    const resetsIn = data.resetsIn || '';
+    const paceData = data.pace || null;
+
+    html += '<div class="model-container">';
+    html += usageItem(label, percent, '% used', { isZero, agentName: agentId, resetsIn, metricId: `${agentId}-${slug}` });
+    html += resetInfoItem(data.resetsIn, data.resetsAt, cycle, { isZero, paceData });
+    html += '</div>';
+  }
+  return html;
+}
+
+/**
  * Inner HTML for a card's context-window and credits rows.
  *
  * Self-contained (no closures or module references) because the client-side
@@ -304,7 +332,12 @@ function formatUsage(agentName, usage, options = {}) {
     return '<p class="usage-item">No data available</p>';
   }
 
-  const formatters = { claude: formatClaudeUsage, agy: formatAgyUsage, codex: formatCodexUsage };
+  const formatters = {
+    claude: formatClaudeUsage,
+    agy: formatAgyUsage,
+    codex: formatCodexUsage,
+    opencode: formatOpenCodeUsage,
+  };
   const formatter = formatters[agentName];
   const html = formatter ? formatter(usage, options.agentId || agentName) : '';
 
@@ -316,6 +349,7 @@ module.exports = {
   formatClaudeUsage,
   formatAgyUsage,
   formatCodexUsage,
+  formatOpenCodeUsage,
   formatUsageExtras,
   renderUsageExtras,
   usageItem,

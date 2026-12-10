@@ -44,11 +44,32 @@ function readOpenCodeGoKeyFromFile(filePath) {
   return typeof key === 'string' && key.trim() ? key.trim() : null;
 }
 
+/**
+ * Sibling data directory for an XDG-style config directory: a configPath of
+ * `<home>/.config/opencode` keeps its credentials in
+ * `<home>/.local/share/opencode`. A configPath of `<home>/.config` itself maps
+ * to the same directory. Returns null for other layouts.
+ * @param {string} configPath
+ * @returns {string|null}
+ */
+function siblingDataDir(configPath) {
+  const resolved = path.resolve(configPath);
+  let configHome = null;
+  if (path.basename(resolved) === '.config') {
+    configHome = resolved;
+  } else if (path.basename(path.dirname(resolved)) === '.config') {
+    configHome = path.dirname(resolved);
+  }
+  if (!configHome) return null;
+  return path.join(path.dirname(configHome), '.local', 'share', 'opencode');
+}
+
 function candidateAuthPaths(configPath, env = process.env) {
   const paths = [];
   if (configPath) {
     paths.push(path.join(configPath, 'auth.json'));
-    paths.push(path.resolve(configPath, '..', '.local', 'share', 'opencode', 'auth.json'));
+    const dataDir = siblingDataDir(configPath);
+    if (dataDir) paths.push(path.join(dataDir, 'auth.json'));
   }
   const xdgData = env.XDG_DATA_HOME && env.XDG_DATA_HOME.trim()
     ? env.XDG_DATA_HOME.trim()
