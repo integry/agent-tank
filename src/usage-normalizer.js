@@ -17,13 +17,14 @@ const logger = require('./logger.js');
 const { detectContextWindow } = require('./context-window.js');
 
 /** Canonical window types. */
-const WINDOW_TYPES = Object.freeze(['session', 'five_hour', 'weekly']);
+const WINDOW_TYPES = Object.freeze(['session', 'five_hour', 'weekly', 'monthly']);
 
 /** Canonical provider family names, keyed by internal agent provider. */
 const PROVIDER_FAMILIES = Object.freeze({
   claude: 'claude',
   codex: 'codex',
   agy: 'antigravity',
+  opencode: 'opencode',
 });
 
 /**
@@ -351,6 +352,42 @@ function codexCredits(usage) {
 }
 
 // ---------------------------------------------------------------------------
+// OpenCode Go
+// ---------------------------------------------------------------------------
+
+const OPENCODE_SECTIONS = [
+  { key: 'fiveHour', type: 'five_hour', label: '5h limit' },
+  { key: 'weekly', type: 'weekly', label: 'Weekly limit' },
+  { key: 'monthly', type: 'monthly', label: 'Monthly limit' },
+];
+
+/** @returns {CanonicalWindow[]} Windows for raw OpenCode Go `usage` */
+function normalizeOpencodeWindows(usage, context) {
+  const windows = [];
+  for (const { key, type, label } of OPENCODE_SECTIONS) {
+    const entry = usage[key];
+    if (!entry) continue;
+    const window = buildWindow({
+      type,
+      label: entry.label || label,
+      model: null,
+      usedPercent: entry.percentUsed,
+      remainingPercent: entry.percentLeft,
+      resetsAt: entry.resetsAt,
+      resetsInSeconds: entry.resetsInSeconds,
+      entry,
+    }, context);
+    if (window) windows.push(window);
+  }
+  return windows;
+}
+
+function opencodePlan(agentStatus) {
+  const plan = agentStatus.metadata?.plan;
+  return plan ? String(plan).toLowerCase() : 'go';
+}
+
+// ---------------------------------------------------------------------------
 // Context window
 // ---------------------------------------------------------------------------
 
@@ -382,6 +419,7 @@ const NORMALIZERS = {
   claude: { windows: normalizeClaudeWindows, plan: claudePlan, credits: () => null },
   agy: { windows: normalizeAgyWindows, plan: agyPlan, credits: () => null },
   codex: { windows: normalizeCodexWindows, plan: codexPlan, credits: codexCredits },
+  opencode: { windows: normalizeOpencodeWindows, plan: opencodePlan, credits: () => null },
 };
 
 function deriveStatus(agentStatus) {
@@ -453,6 +491,7 @@ module.exports = {
   normalizeClaudeWindows,
   normalizeAgyWindows,
   normalizeCodexWindows,
+  normalizeOpencodeWindows,
   normalizePace,
   normalizeContextWindow,
   resolveResetsAt,

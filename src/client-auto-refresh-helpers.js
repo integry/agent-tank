@@ -43,7 +43,8 @@ const timeHelpers = `
       session: 5 * 60 * 60,
       sessionAgy: 24 * 60 * 60,
       weekly: 7 * 24 * 60 * 60,
-      fiveHour: 5 * 60 * 60
+      fiveHour: 5 * 60 * 60,
+      monthly: 30 * 24 * 60 * 60
     };
 `;
 
@@ -131,6 +132,30 @@ const metricExtractors = `
             cycle: 'weekly'
           });
         }
+      }
+      return metrics;
+    }
+
+    // Extract metrics from OpenCode Go usage data (ids match formatOpenCodeUsage)
+    function extractOpenCodeMetrics(usage, agentId = 'opencode') {
+      const metrics = [];
+      const windows = [
+        { key: 'fiveHour', label: '5h limit', slug: '5h', cycle: 'fiveHour' },
+        { key: 'weekly', label: 'Weekly', slug: 'weekly', cycle: 'weekly' },
+        { key: 'monthly', label: 'Monthly', slug: 'monthly', cycle: 'monthly' }
+      ];
+      for (const { key, label, slug, cycle } of windows) {
+        const data = usage[key];
+        if (!data) continue;
+        metrics.push({
+          metricId: \`\${agentId}-\${slug}\`,
+          agent: agentId,
+          label,
+          percent: data.percentUsed ?? 0,
+          resetsIn: data.resetsIn || '',
+          resetsAt: data.resetsAt || '',
+          cycle
+        });
       }
       return metrics;
     }

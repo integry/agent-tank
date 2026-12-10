@@ -136,6 +136,30 @@ describe('dashboard auto-refresh polling', () => {
     expect(dashboard.trackedMetric).toMatchObject({ metricId: 'work-session', agent: 'work', percent: 64 });
   });
 
+  it('updates OpenCode Go quota metrics using the ids the card renders', async () => {
+    const agent = tank.createAgent({ provider: 'opencode', id: 'go' });
+    agent.usage = {
+      fiveHour: { percentUsed: 30, percentLeft: 70, resetsAt: '2026-12-10T14:00:00Z', resetsIn: '2h', label: '5h limit' },
+      weekly: { percentUsed: 85, percentLeft: 15, resetsAt: '2026-12-13T12:00:00Z', resetsIn: '3d', label: 'Weekly limit' },
+      monthly: { percentUsed: 50, percentLeft: 50, resetsAt: '2026-12-25T12:00:00Z', resetsIn: '15d', label: 'Monthly limit' },
+    };
+    agent.lastUpdated = new Date().toISOString();
+    tank.agents.set('go', agent);
+    const dashboard = loadDashboard(handler, [fakeCard('go')]);
+
+    await dashboard.performAutoRefresh();
+
+    const goMetrics = dashboard.updatedMetrics
+      .filter(m => m.agent === 'go')
+      .map(m => [m.metricId, m.percent, m.cycle]);
+    expect(goMetrics).toEqual([
+      ['go-5h', 30, 'fiveHour'],
+      ['go-weekly', 85, 'weekly'],
+      ['go-monthly', 50, 'monthly'],
+    ]);
+    expect(vm.runInContext('CYCLE_DURATIONS.monthly', dashboard)).toBe(30 * 24 * 60 * 60);
+  });
+
   describe('context window and credits rows', () => {
     function addCodexAccount(id, usage) {
       const agent = tank.createAgent({ provider: 'codex', id, alias: id });

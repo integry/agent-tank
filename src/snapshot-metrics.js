@@ -168,10 +168,42 @@ function extractCodexMetrics(usage) {
   return metrics;
 }
 
+const OPENCODE_SECTIONS = [
+  { key: 'fiveHour', label: '5h limit', cycle: 'five_hour' },
+  { key: 'weekly', label: 'Weekly limit', cycle: 'weekly' },
+  { key: 'monthly', label: 'Monthly limit', cycle: 'monthly' },
+];
+
+/**
+ * Extract OpenCode Go metric rows.
+ * @param {Object} usage - Raw OpenCode Go usage
+ * @returns {Object[]} Metric rows
+ */
+function extractOpencodeMetrics(usage) {
+  const metrics = [];
+  for (const { key, label, cycle } of OPENCODE_SECTIONS) {
+    const entry = usage[key];
+    if (!entry) continue;
+    const percentUsed = isFiniteNumber(entry.percentUsed)
+      ? entry.percentUsed
+      : (isFiniteNumber(entry.percentLeft) ? 100 - entry.percentLeft : null);
+    const metric = percentMetric({
+      key,
+      label: entry.label || label,
+      model: null,
+      cycle,
+      percentUsed,
+    });
+    if (metric) metrics.push(metric);
+  }
+  return metrics;
+}
+
 const EXTRACTORS = {
   claude: extractClaudeMetrics,
   agy: extractAgyMetrics,
   codex: extractCodexMetrics,
+  opencode: extractOpencodeMetrics,
 };
 
 /**
@@ -191,4 +223,5 @@ module.exports = {
   extractClaudeMetrics,
   extractAgyMetrics,
   extractCodexMetrics,
+  extractOpencodeMetrics,
 };
