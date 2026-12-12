@@ -1,17 +1,21 @@
 const fs = require('node:fs/promises');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const os = require('node:os');
 const path = require('node:path');
 const { BaseAgent } = require('./base.js');
 const { parseResetTimestamp } = require('./api-response-parser.js');
 
+const UNIFIED_SCOPE = 'cursor::session';
 const PREFIX = 'https://auth.x.ai::';
 const DEFAULT_SCOPE = PREFIX + 'b1a00492-073a-47ea-816f-4c329264a828';
 const LEGACY_SCOPE = 'https://accounts.x.ai/sign-in';
 const BILLING_URL = 'https://cli-chat-proxy.grok.com/v1/billing?format=credits';
 
-function validEntry(entry) {
+function activeKey(entry) {
+  const expiry = typeof entry?.expires_at === 'string' ? Date.parse(entry.expires_at) : NaN;
   return typeof entry?.key === 'string' && entry.key.trim() &&
-    typeof entry.user_id === 'string' && entry.user_id.trim();
+    (!Number.isFinite(expiry) || expiry > Date.now());
 }
 
 async function readCredentials(authPath) {
@@ -24,8 +28,11 @@ async function readCredentials(authPath) {
   }
   const scopes = Object.keys(auth || {}).filter(scope => scope.startsWith(PREFIX));
   for (const scope of [DEFAULT_SCOPE, ...scopes, LEGACY_SCOPE]) {
-    if (validEntry(auth?.[scope])) return auth[scope];
+    const entry = auth?.[scope];
+    if (activeKey(entry) && typeof entry.user_id === 'string' && entry.user_id.trim()) return { account: entry };
   }
+  const session = auth?.[UNIFIED_SCOPE];
+  if (activeKey(session)) return { session };
   throw new Error('Missing Grok OAuth credentials. Run grok login.');
 }
 
@@ -53,8 +60,12 @@ function billingWindow(config) {
     percent = used / limit * 100;
   }
   const reset = config.currentPeriod?.end ?? (cycle === 'monthly' ? config.billingPeriodEnd : null);
+  return usageWindow(cycle, percent, reset, config.currentPeriod?.start);
+}
+
+function usageWindow(cycle, percent, reset, start) {
   const resetMs = typeof reset === 'string' ? Date.parse(reset) : NaN;
-  const startMs = Date.parse(config.currentPeriod?.start);
+  const startMs = Date.parse(start);
   const cycleDurationSeconds = (resetMs - startMs) / 1000;
   return {
     ...(cycleDurationSeconds > 0 && { cycleDurationSeconds }),
@@ -64,19 +75,58 @@ function billingWindow(config) {
   };
 }
 
+// Unified logins have no xAI user id. Let the CLI read only the selected
+// session, never another account's running leader, API key or home directory.
+async function unifiedUsage(session, run, timeout) {
+  let home;
+  try {
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'tank-grok-'));
+    const config = path.join(home, '.grok');
+    const runtime = path.join(home, 'runtime');
+    await fs.mkdir(config, { mode: 0o700 });
+    await fs.mkdir(runtime, { mode: 0o700 });
+    await fs.writeFile(path.join(config, 'auth.json'), JSON.stringify({ [UNIFIED_SCOPE]: session }), { mode: 0o600 });
+    const args = ['usage', '--json', '--leader-socket', path.join(home, 'leader.sock')];
+    const { stdout } = await run('grok', args, {
+      cwd: home, timeout, maxBuffer: 1024 * 1024,
+      env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, GROK_AGENT_HOST_RUNTIME_DIR: runtime },
+    });
+    const result = JSON.parse(stdout);
+    const cycle = typeof result?.period === 'string' ? result.period.toLowerCase() : null;
+    if (result?.status !== 'ok' || !['weekly', 'monthly'].includes(cycle) || !Number.isFinite(result.usedPercent)) {
+      throw new Error('Invalid quota');
+    }
+    return { window: usageWindow(cycle, result.usedPercent, result.resetsAt), plan: result.plan };
+  } catch {
+    // execFile errors can include the full stderr of the child process.
+    throw new Error('Grok CLI usage failed. Check grok usage --json and run grok login.');
+  } finally {
+    if (home) await fs.rm(home, { recursive: true, force: true });
+  }
+}
+
 class GrokAgent extends BaseAgent {
   constructor(options = {}) {
     super('grok', 'grok');
     this.configPath = options.configPath || path.join(os.homedir(), '.grok');
     this.authPath = path.join(this.configPath, 'auth.json');
+    this.execFile = options.execFile || promisify(execFile);
   }
 
-  // Billing is fetched over HTTPS, so there is no CLI session to start or maintain.
+  // Neither the billing request nor the one-shot usage command needs a persistent PTY.
   async spawnProcess() {}
   async keepalive() { return true; }
 
   async runCommand() {
-    const entry = await readCredentials(this.authPath);
+    const { account, session } = await readCredentials(this.authPath);
+    const { window, plan } = session
+      ? await unifiedUsage(session, this.execFile, this.getTimeout())
+      : await this.fetchBilling(account);
+    this.metadata = { plan: typeof plan === 'string' ? plan : null };
+    return JSON.stringify({ [window.cycle]: window });
+  }
+
+  async fetchBilling(entry) {
     let response;
     try {
       response = await fetch(BILLING_URL, {
@@ -100,9 +150,7 @@ class GrokAgent extends BaseAgent {
     } catch {
       throw new Error('Cannot read Grok billing response.');
     }
-    const window = billingWindow(billing?.config);
-    this.metadata = { plan: typeof billing.subscription_tier === 'string' ? billing.subscription_tier : null };
-    return JSON.stringify({ [window.cycle]: window });
+    return { window: billingWindow(billing?.config), plan: billing.subscription_tier };
   }
 
   parseOutput(output) {

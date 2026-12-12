@@ -162,3 +162,71 @@ test('preserves cached usage after an unreadable billing response', async () => 
   expect(agent.error).toBe('Cannot read Grok billing response.');
   expect(agent.usage).toBe(cached);
 });
+
+const unified = { key: 'synthetic-session', auth_mode: 'oidc', expires_at: '2099-01-01T00:00:00Z' };
+const expired = { ...entry, expires_at: '2020-01-01T00:00:00Z' };
+
+test.each([
+  ['weekly', { 'cursor::session': unified }],
+  ['monthly', { 'cursor::session': unified, [scope]: expired }],
+])('reads %s unified CLI usage in a private, account-specific home', async (period, auth) => {
+  await writeAuth(auth);
+  request.mockRejectedValue(new Error('unexpected HTTP call'));
+  let captured;
+  const execFile = jest.fn(async (command, args, options) => {
+    const target = path.join(options.env.HOME, '.grok', 'auth.json');
+    captured = { command, args, options, auth: JSON.parse(await fs.readFile(target, 'utf8')) };
+    await fs.writeFile(target, '{}');
+    return { stdout: JSON.stringify({ status: 'ok', period, plan: 'Ultra', usedPercent: 12.75, resetsAt: end }) };
+  });
+  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  await reader.refresh();
+  expect(reader.error).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+  expect(execFile).toHaveBeenCalledTimes(1);
+  const { command, args, options } = captured;
+  expect(command).toBe('grok');
+  expect(args).toEqual(['usage', '--json', '--leader-socket', path.join(options.env.HOME, 'leader.sock')]);
+  expect(options.env.GROK_AGENT_HOST_RUNTIME_DIR).toBe(path.join(options.env.HOME, 'runtime'));
+  expect(options.env.XAI_API_KEY).toBeUndefined();
+  expect(JSON.stringify(options)).not.toContain(unified.key);
+  expect(captured.auth).toEqual({ 'cursor::session': unified });
+  expect(JSON.parse(await fs.readFile(agent.authPath, 'utf8'))).toEqual(auth);
+  await expect(fs.stat(options.env.HOME)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(normalizeAgentStatus(reader)).toMatchObject({
+    plan: 'ultra', windows: [{ type: period, used_percent: 12.75, resets_at: end }],
+  });
+});
+
+test('never switches accounts after a billing rejection or uses an expired scope over an active one', async () => {
+  await writeAuth({ [scope]: expired, [other]: { ...entry, key: 'current' }, 'cursor::session': unified });
+  request.mockResolvedValue({ ok: false, status: 401 });
+  const execFile = jest.fn();
+  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  await reader.refresh();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0][1].headers.Authorization).toBe('Bearer current');
+  expect(execFile).not.toHaveBeenCalled();
+  expect(reader.error).toContain('HTTP 401');
+});
+
+test('a CLI failure keeps the last capture, cleans up and cannot echo private output', async () => {
+  await writeAuth({ 'cursor::session': unified });
+  const execFile = jest.fn()
+    .mockResolvedValueOnce({ stdout: JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: 0 }) })
+    .mockRejectedValueOnce(new Error(unified.key))
+    .mockResolvedValueOnce({ stdout: unified.key })
+    .mockResolvedValueOnce({ stdout: JSON.stringify({ status: 'ok', period: 'monthly', usedPercent: null }) });
+  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  await reader.refresh();
+  expect(reader.usage.weekly.percentUsed).toBe(0);
+  const first = reader.usage;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await reader.refresh();
+    expect(reader.error).toMatch(/Grok/);
+    expect(reader.usage).toBe(first);
+    expect(JSON.stringify(reader.getStatus())).not.toContain(unified.key);
+    await expect(fs.stat(execFile.mock.calls[attempt][2].env.HOME)).rejects.toMatchObject({ code: 'ENOENT' });
+  }
+  expect(request).not.toHaveBeenCalled();
+});
