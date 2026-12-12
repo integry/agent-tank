@@ -8,6 +8,8 @@ const { parsePtyOutput, FABLE_SECTION_START } = require('./pty-output-parser.js'
 
 // Matches the Fable allowance header alone, before its "N% used" row has rendered.
 const FABLE_SECTION_HEADER = new RegExp(FABLE_SECTION_START, 'i');
+// Error dialogs are complete PTY responses, not unrecognized empty output.
+const USAGE_ERROR = /rate.?limited|rate_limit_error|Failed to load usage|session.?expired|session.?error|invalid.?session|authentication.?error|auth.?failed|Unable to (?:load|fetch)|Error loading|could not (?:load|fetch)|not authenticated|login required|sign.?in required/i;
 const USAGE_SETTLE_TIMEOUT_MS = 2500;
 const USAGE_SETTLE_POLL_MS = 50;
 // A healthy Claude /usage dialog starts returning its core rows almost
@@ -61,7 +63,7 @@ class ClaudeAgent extends BaseAgent {
    * Make an HTTP GET request to the usage API with the given token.
    * @param {string} token - OAuth access token
    * @param {number} timeout - Request timeout in milliseconds
-   * @returns {Promise<{ statusCode: number, body: string }>}
+   * @returns {Promise<{ statusCode: number, body: string, retryAfter?: string }>}
    */
   _fetchUsageApi(token, timeout) {
     return new Promise((resolve) => {
@@ -77,7 +79,7 @@ class ClaudeAgent extends BaseAgent {
       }, (res) => {
         let data = '';
         res.on('data', (chunk) => { data += chunk; });
-        res.on('end', () => resolve({ statusCode: res.statusCode, body: data }));
+        res.on('end', () => resolve({ statusCode: res.statusCode, body: data, retryAfter: res.headers['retry-after'] }));
       });
       req.on('error', (err) => resolve({ statusCode: 0, body: err.message }));
       req.on('timeout', () => { req.destroy(); resolve({ statusCode: 0, body: 'timeout' }); });
@@ -89,7 +91,8 @@ class ClaudeAgent extends BaseAgent {
    * Fetch usage data directly from the Anthropic OAuth usage API.
    * On 401, attempts a token refresh and retries once.
    * @param {number} timeout - Request timeout in milliseconds
-   * @returns {Promise<Object|null>} The API response or null on failure
+   * @returns {Promise<Object|null>} The API response or null for a recoverable failure
+   * @throws {Error} On HTTP 429; the PTY would repeat the rate-limited request.
    */
   async _runWithApi(timeout = 10000) {
     const token = await this._getAuthToken();
@@ -98,24 +101,22 @@ class ClaudeAgent extends BaseAgent {
       return null;
     }
 
-    const result = await this._fetchUsageApi(token, timeout);
+    let result = await this._fetchUsageApi(token, timeout);
+    if (result.statusCode === 401) {
+      logger.agent(this.name, 'API returned 401, attempting token refresh...');
+      const refreshedToken = await this._refreshAndGetToken();
+      if (!refreshedToken) return null;
+      result = await this._fetchUsageApi(refreshedToken, timeout);
+    }
 
     if (result.statusCode === 200) {
       return this._parseUsageResponse(result.body);
     }
 
-    // On 401, try refreshing the token and retry once
-    if (result.statusCode === 401) {
-      logger.agent(this.name, 'API returned 401, attempting token refresh...');
-      const refreshedToken = await this._refreshAndGetToken();
-      if (refreshedToken) {
-        const retry = await this._fetchUsageApi(refreshedToken, timeout);
-        if (retry.statusCode === 200) {
-          return this._parseUsageResponse(retry.body);
-        }
-        logger.agent(this.name, `API retry failed (${retry.statusCode})`);
-      }
-      return null;
+    if (result.statusCode === 429) {
+      const retrySec = Number.parseInt(String(result.retryAfter || ''), 10);
+      const detail = Number.isFinite(retrySec) && retrySec > 0 ? ` (HTTP 429, retry after ${retrySec}s)` : ' (HTTP 429)';
+      throw new Error(`Claude usage API rate limited${detail}`);
     }
 
     if (result.statusCode === 0) {
@@ -188,8 +189,13 @@ class ClaudeAgent extends BaseAgent {
       this.minRefreshInterval = 600;
     }
 
-    // Fall back to PTY command execution
-    return super.runCommand();
+    // Recognized errors must reach BaseAgent.refresh for cache and timestamp handling.
+    const output = await super.runCommand();
+    const clean = this.stripAnsi(output);
+    if (!USAGE_ERROR.test(clean) && !Object.values(parsePtyOutput(clean)).some(Boolean)) {
+      throw new Error('Claude returned no usage data');
+    }
+    return output;
   }
 
   getTimeout() { return 30000; }
@@ -218,7 +224,7 @@ class ClaudeAgent extends BaseAgent {
   hasCompleteOutput(output) {
     const clean = this.stripAnsi(output);
     // Detect error responses (rate limiting, session errors) — treat as complete
-    if (/rate.?limited|rate_limit_error|Failed to load usage|session.?expired|session.?error|invalid.?session|authentication.?error|auth.?failed|Unable to (?:load|fetch)|Error loading|could not (?:load|fetch)|not authenticated|login required|sign.?in required/i.test(clean)) return true;
+    if (USAGE_ERROR.test(clean)) return true;
     const parsed = parsePtyOutput(clean);
 
     const hasSessionData = parsed.session && typeof parsed.session.percent === 'number';
