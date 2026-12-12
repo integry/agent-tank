@@ -230,3 +230,15 @@ test('a CLI failure keeps the last capture, cleans up and cannot echo private ou
   }
   expect(request).not.toHaveBeenCalled();
 });
+
+test('a pending credential read cannot start a CLI after stop', async () => {
+  await writeAuth({ 'cursor::session': unified });
+  const execFile = jest.fn();
+  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  const pending = reader.refresh();
+  reader.requestStop();
+  await pending;
+  expect(reader.error).toBeNull();
+  expect(execFile).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+});

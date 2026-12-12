@@ -1,4 +1,5 @@
 const fs = require('node:fs/promises');
+const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const os = require('node:os');
@@ -75,22 +76,42 @@ function usageWindow(cycle, percent, reset, start) {
   };
 }
 
+// The entrypoint calls process.exit() immediately after requestStop(). Stage
+// and dispose synchronously so a signal cannot interrupt credential setup or
+// leave an async finally block waiting for a child that ignores SIGTERM.
+function disposeUsage(jobs, job) {
+  if (!jobs.has(job)) return;
+  const { child, home } = job;
+  try {
+    if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    jobs.delete(job);
+  }
+}
+
 // Unified logins have no xAI user id. Let the CLI read only the selected
 // session, never another account's running leader, API key or home directory.
-async function unifiedUsage(session, run, timeout) {
-  let home;
+async function unifiedUsage(session, agent) {
+  const jobs = agent._usageJobs;
+  const job = {};
   try {
-    home = await fs.mkdtemp(path.join(os.tmpdir(), 'tank-grok-'));
+    const home = mkdtempSync(path.join(os.tmpdir(), 'tank-grok-'));
+    job.home = home;
+    jobs.add(job);
     const config = path.join(home, '.grok');
     const runtime = path.join(home, 'runtime');
-    await fs.mkdir(config, { mode: 0o700 });
-    await fs.mkdir(runtime, { mode: 0o700 });
-    await fs.writeFile(path.join(config, 'auth.json'), JSON.stringify({ [UNIFIED_SCOPE]: session }), { mode: 0o600 });
+    mkdirSync(config, { mode: 0o700 });
+    mkdirSync(runtime, { mode: 0o700 });
+    writeFileSync(path.join(config, 'auth.json'), JSON.stringify({ [UNIFIED_SCOPE]: session }), { mode: 0o600 });
     const args = ['usage', '--json', '--leader-socket', path.join(home, 'leader.sock')];
-    const { stdout } = await run('grok', args, {
-      cwd: home, timeout, maxBuffer: 1024 * 1024,
+    const resultPromise = agent.execFile('grok', args, {
+      cwd: home, timeout: agent.getTimeout(), killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
       env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, GROK_AGENT_HOST_RUNTIME_DIR: runtime },
     });
+    // promisified execFile exposes the live ChildProcess before it resolves.
+    job.child = resultPromise.child;
+    const { stdout } = await resultPromise;
     const result = JSON.parse(stdout);
     const cycle = typeof result?.period === 'string' ? result.period.toLowerCase() : null;
     if (result?.status !== 'ok' || !['weekly', 'monthly'].includes(cycle) || !Number.isFinite(result.usedPercent)) {
@@ -98,10 +119,11 @@ async function unifiedUsage(session, run, timeout) {
     }
     return { window: usageWindow(cycle, result.usedPercent, result.resetsAt), plan: result.plan };
   } catch {
+    if (agent.isStopping()) throw agent._createStopError();
     // execFile errors can include the full stderr of the child process.
     throw new Error('Grok CLI usage failed. Check grok usage --json and run grok login.');
   } finally {
-    if (home) await fs.rm(home, { recursive: true, force: true });
+    disposeUsage(jobs, job);
   }
 }
 
@@ -111,6 +133,19 @@ class GrokAgent extends BaseAgent {
     this.configPath = options.configPath || path.join(os.homedir(), '.grok');
     this.authPath = path.join(this.configPath, 'auth.json');
     this.execFile = options.execFile || promisify(execFile);
+    this._usageJobs = new Set();
+  }
+
+  requestStop() {
+    super.requestStop();
+    for (const job of this._usageJobs) {
+      try {
+        disposeUsage(this._usageJobs, job);
+      } catch {
+        // Keep stopping other agents even if filesystem cleanup fails.
+        console.error('Could not clean up the temporary Grok CLI home.');
+      }
+    }
   }
 
   // Neither the billing request nor the one-shot usage command needs a persistent PTY.
@@ -119,8 +154,9 @@ class GrokAgent extends BaseAgent {
 
   async runCommand() {
     const { account, session } = await readCredentials(this.authPath);
+    if (this.isStopping()) throw this._createStopError();
     const { window, plan } = session
-      ? await unifiedUsage(session, this.execFile, this.getTimeout())
+      ? await unifiedUsage(session, this)
       : await this.fetchBilling(account);
     this.metadata = { plan: typeof plan === 'string' ? plan : null };
     return JSON.stringify({ [window.cycle]: window });
