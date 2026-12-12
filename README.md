@@ -9,6 +9,7 @@ It supports:
 - Claude Code
 - Antigravity CLI
 - OpenAI Codex
+- Grok Build
 
 ## How It Gets the Data
 
@@ -19,6 +20,7 @@ Agent Tank reads usage directly from the local CLI tools you already use. It lau
 - Claude: runs `/usage`
 - Antigravity: runs `/usage`
 - Codex: prefers JSON-RPC `account/rateLimits/read`, falls back to `/status`
+- Grok Build: checks the subscription billing endpoint for xAI accounts or runs `grok usage --json` for unified CLI sessions
 
 What it does not do:
 
@@ -173,6 +175,7 @@ agent-tank --refresh-cooldown 60
 | Claude | PTY `/usage` or Anthropic OAuth API | Current session, weekly all-models, weekly Fable allowance (Max accounts only) |
 | Antigravity | PTY `/usage` | Per-model quota availability and reset windows when reported |
 | Codex | JSON-RPC preferred, PTY fallback | 5-hour limits, weekly limits, model/account info |
+| Grok Build | Subscription billing API or local CLI | Weekly or monthly usage, reset time and pace when available |
 
 ## Basic Usage
 
@@ -384,6 +387,19 @@ The `id` (or CLI alias after `:`) is the key returned by `/status` and is used
 by account-specific status, history, and refresh endpoints. IDs may contain
 letters, numbers, dots, underscores, and hyphens. If both `id` and `alias` are
 set in JSON, `id` is the API key and `alias` is the dashboard label.
+
+## Grok Build
+
+Use `agent-tank --agent grok --once --json` for the default `~/.grok` login, or
+`--agent grok:work=/srv/accounts/grok-work` for a directory containing `auth.json`.
+Each refresh reads the selected account again. An active xAI login takes precedence.
+For a unified `cursor::session` login, install a Grok CLI that supports
+`grok usage --json --leader-socket`. The command runs in a temporary home with
+only that session, not a shared CLI process or an API key.
+
+Agent Tank does not write refreshed tokens back to your login. If authentication
+expires, run `grok login` for that account and refresh again. A failed refresh
+retains the previous reading with an error status rather than switching accounts.
 
 ## Antigravity
 
