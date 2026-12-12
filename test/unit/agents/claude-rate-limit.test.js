@@ -1,3 +1,5 @@
+jest.mock('node-pty', () => ({ spawn: jest.fn() }));
+
 const { ClaudeAgent } = require('../../../src/agents/claude');
 
 describe('ClaudeAgent HTTP 429 and empty PTY handling', () => {
@@ -23,11 +25,75 @@ describe('ClaudeAgent HTTP 429 and empty PTY handling', () => {
     expect(spawnSpy).not.toHaveBeenCalled();
   });
 
-  test('throws when PTY fallback returns no usage windows', async () => {
-    const agent = new ClaudeAgent({ useApi: false });
-    const baseProto = Object.getPrototypeOf(ClaudeAgent.prototype);
-    jest.spyOn(baseProto, 'runCommand').mockResolvedValue('Rate limited. Please try again later.');
+  function mockPty(output, useApi = false) {
+    const agent = new ClaudeAgent({ useApi });
+    jest.spyOn(agent, 'fetchMetadata').mockResolvedValue(null);
+    jest.spyOn(agent, 'spawnProcess').mockResolvedValue();
+    jest.spyOn(agent, 'sendCommandAndWait').mockResolvedValue(output);
+    if (useApi) {
+      jest.spyOn(agent, '_getAuthToken').mockResolvedValue('test-token');
+      jest.spyOn(agent, '_fetchUsageApi').mockResolvedValue({ statusCode: 503 });
+    }
+    return agent;
+  }
 
+  test('throws only for unrecognized empty PTY output', async () => {
+    const agent = mockPty('Usage dialog unavailable');
     await expect(agent.runCommand()).rejects.toThrow('Claude returned no usage data');
+    await agent.refresh();
+    expect(agent.error).toBe('Claude returned no usage data');
+    expect(agent.usage).toBeNull();
   });
+
+  test.each([
+    ['\x1b[31mRate limited.\x1b[0m Please try again later.', 'Rate limited', false],
+    ['rate_limit_error', 'Rate limited', true],
+    ['Failed to load usage data', 'Session error: Failed to load usage', false],
+    ['Session expired', 'Session error: Session expired', true],
+  ])('preserves refresh classification and cache timestamps for %s', async (output, error, useApi) => {
+    const agent = mockPty(output, useApi);
+    expect(agent.hasCompleteOutput(output)).toBe(true);
+    await agent.refresh();
+    expect(agent.error).toBe(error);
+    expect(agent.usage).toBeNull();
+    expect(agent.lastUpdated).not.toBeNull();
+    expect(agent.usageUpdatedAt).toBeNull();
+
+    const usage = { session: { percent: 42 } };
+    const previous = '2024-01-01T00:00:00.000Z';
+    agent.usage = usage;
+    agent.lastUpdated = agent.usageUpdatedAt = previous;
+    await agent.refresh();
+    expect(agent.error).toBe(error.split(':')[0] + ' — using cached data');
+    expect(agent.usage).toBe(usage);
+    expect(Date.parse(agent.lastUpdated)).toBeGreaterThan(Date.parse(previous));
+    expect(agent.usageUpdatedAt).toBe(previous);
+    expect(agent.isRefreshing).toBe(false);
+  });
+
+  test('keeps fresh partial data even when another window is rate limited', async () => {
+    const agent = mockPty('Current session\n25% used\nCurrent week (all models)\nRate limited');
+    await agent.refresh();
+    expect(agent.usage.session.percent).toBe(25);
+    expect(agent.error).toBeNull();
+  });
+
+  test('extra usage alone is data', async () => {
+    const agent = mockPty('Extra usage\n$1 / $10 spent');
+    await agent.refresh();
+    expect(agent.usage.extraUsage.spent).toBe(1);
+    expect(agent.error).toBeNull();
+  });
+
+  test.each([['90', ', retry after 90s'], [undefined, ''], ['Wed, 21 Oct 2015 07:28:00 GMT', '']])(
+    'reports HTTP 429 after a 401 retry without PTY (Retry-After: %s)', async (retryAfter, detail) => {
+      const agent = mockPty('must not fall back', true);
+      agent._fetchUsageApi.mockResolvedValueOnce({ statusCode: 401 }).mockResolvedValueOnce({ statusCode: 429, retryAfter });
+      jest.spyOn(agent, '_refreshAndGetToken').mockResolvedValue('new-test-token');
+      await agent.refresh();
+      expect(agent.error).toBe('Claude usage API rate limited (HTTP 429' + detail + ')');
+      expect(agent._fetchUsageApi).toHaveBeenCalledTimes(2);
+      expect(agent.spawnProcess).not.toHaveBeenCalled();
+    },
+  );
 });
