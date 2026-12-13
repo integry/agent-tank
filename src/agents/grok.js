@@ -13,10 +13,24 @@ const DEFAULT_SCOPE = PREFIX + 'b1a00492-073a-47ea-816f-4c329264a828';
 const LEGACY_SCOPE = 'https://accounts.x.ai/sign-in';
 const BILLING_URL = 'https://cli-chat-proxy.grok.com/v1/billing?format=credits';
 
-function activeKey(entry) {
+function expiredKey(entry) {
   const expiry = typeof entry?.expires_at === 'string' ? Date.parse(entry.expires_at) : NaN;
   return typeof entry?.key === 'string' && entry.key.trim() &&
-    (!Number.isFinite(expiry) || expiry > Date.now());
+    Number.isFinite(expiry) && expiry <= Date.now();
+}
+
+function activeKey(entry) {
+  return typeof entry?.key === 'string' && entry.key.trim() && !expiredKey(entry);
+}
+
+// The usage subprocess is a quota reader, not a second token owner.
+// Never stage renewal credentials or arbitrary additional login fields.
+function usageSession(entry) {
+  const session = { key: entry.key };
+  for (const field of ['auth_mode', 'expires_at', 'user_id']) {
+    if (typeof entry[field] === 'string') session[field] = entry[field];
+  }
+  return session;
 }
 
 async function readCredentials(authPath) {
@@ -30,10 +44,15 @@ async function readCredentials(authPath) {
   const scopes = Object.keys(auth || {}).filter(scope => scope.startsWith(PREFIX));
   for (const scope of [DEFAULT_SCOPE, ...scopes, LEGACY_SCOPE]) {
     const entry = auth?.[scope];
-    if (activeKey(entry) && typeof entry.user_id === 'string' && entry.user_id.trim()) return { account: entry };
+    if (activeKey(entry) && typeof entry.user_id === 'string' && entry.user_id.trim()) {
+      return { account: { key: entry.key, user_id: entry.user_id } };
+    }
   }
   const session = auth?.[UNIFIED_SCOPE];
-  if (activeKey(session)) return { session };
+  if (activeKey(session)) return { session: usageSession(session) };
+  if ([...scopes, LEGACY_SCOPE, UNIFIED_SCOPE].some(scope => expiredKey(auth?.[scope]))) {
+    throw new Error('Grok credentials expired. Run grok login.');
+  }
   throw new Error('Missing Grok OAuth credentials. Run grok login.');
 }
 

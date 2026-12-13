@@ -242,3 +242,46 @@ test('a pending credential read cannot start a CLI after stop', async () => {
   expect(execFile).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
 });
+
+test.each(['expired', 'rejected'])('%s xAI credentials wait for Grok to rotate them', async reason => {
+  const original = JSON.stringify({ [scope]: reason === 'expired' ? expired : entry });
+  await fs.writeFile(agent.authPath, original);
+  request.mockResolvedValue({ ok: false, status: 401 });
+  await agent.refresh();
+  expect(agent.error).toMatch(reason === 'expired' ? /expired.*grok login/i : /HTTP 401.*grok login/i);
+  expect(request).toHaveBeenCalledTimes(reason === 'expired' ? 0 : 1);
+  expect(await fs.readFile(agent.authPath, 'utf8')).toBe(original);
+
+  const updated = JSON.stringify({ [scope]: { ...entry, key: 'private-rotated' } });
+  await fs.writeFile(agent.authPath, updated);
+  request.mockClear();
+  respond({ creditUsagePercent: 28, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end } });
+  await agent.refresh();
+  expect(agent.error).toBeNull();
+  expect(agent.usage.weekly.percentUsed).toBe(28);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0][1].headers.Authorization).toBe('Bearer private-rotated');
+  expect(JSON.stringify(request.mock.calls)).not.toContain(entry.refresh_token);
+  expect(await fs.readFile(agent.authPath, 'utf8')).toBe(updated);
+  expect(JSON.stringify(agent.getStatus())).not.toMatch(/private-/);
+});
+
+test('each unified usage probe gets the current session but not renewal credentials', async () => {
+  const staged = [];
+  const execFile = jest.fn(async (_command, _args, options) => {
+    const target = path.join(options.env.HOME, '.grok', 'auth.json');
+    staged.push(JSON.parse(await fs.readFile(target, 'utf8')));
+    return { stdout: JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: 16 }) };
+  });
+  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  for (const key of ['synthetic-old', 'synthetic-new']) {
+    const auth = { 'cursor::session': { ...unified, key, refresh_token: 'private-renewal', extra: 'private' } };
+    await writeAuth(auth);
+    await reader.refresh();
+    expect(reader.error).toBeNull();
+    expect(staged.at(-1)).toEqual({ 'cursor::session': { ...unified, key } });
+    expect(await fs.readFile(agent.authPath, 'utf8')).toBe(JSON.stringify(auth));
+  }
+  expect(execFile).toHaveBeenCalledTimes(2);
+  expect(request).not.toHaveBeenCalled();
+});
