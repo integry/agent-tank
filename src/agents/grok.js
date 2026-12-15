@@ -25,9 +25,13 @@ function activeKey(entry) {
 
 // The usage subprocess is a quota reader, not a second token owner.
 // Never stage renewal credentials or arbitrary additional login fields.
+// The CLI treats a session without its OIDC issuer and creation time as
+// signed out, so those non-secret fields travel with the access key.
+const SESSION_FIELDS = ['auth_mode', 'expires_at', 'user_id', 'oidc_issuer', 'create_time', 'api_origin'];
+
 function usageSession(entry) {
   const session = { key: entry.key };
-  for (const field of ['auth_mode', 'expires_at', 'user_id']) {
+  for (const field of SESSION_FIELDS) {
     if (typeof entry[field] === 'string') session[field] = entry[field];
   }
   return session;

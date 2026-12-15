@@ -163,7 +163,13 @@ test('preserves cached usage after an unreadable billing response', async () => 
   expect(agent.usage).toBe(cached);
 });
 
-const unified = { key: 'synthetic-session', auth_mode: 'oidc', expires_at: '2099-01-01T00:00:00Z' };
+// Mirrors the non-secret fields a real `grok login` session holds. Grok 2.0.21
+// reports "Not signed in" unless oidc_issuer and create_time are staged too.
+const unified = {
+  key: 'synthetic-session', auth_mode: 'oidc', expires_at: '2099-01-01T00:00:00Z',
+  user_id: 'synthetic-user', oidc_issuer: 'https://issuer.example',
+  create_time: '2026-01-01T00:00:00Z', api_origin: 'https://api.example',
+};
 const expired = { ...entry, expires_at: '2020-01-01T00:00:00Z' };
 
 test.each([
@@ -275,7 +281,7 @@ test('each unified usage probe gets the current session but not renewal credenti
   });
   const reader = new GrokAgent({ configPath: agent.configPath, execFile });
   for (const key of ['synthetic-old', 'synthetic-new']) {
-    const auth = { 'cursor::session': { ...unified, key, refresh_token: 'private-renewal', extra: 'private' } };
+    const auth = { 'cursor::session': { ...unified, key, refresh_token: 'private-renewal', email: 'private@example.com', extra: 'private' } };
     await writeAuth(auth);
     await reader.refresh();
     expect(reader.error).toBeNull();
