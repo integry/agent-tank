@@ -165,11 +165,12 @@ test('preserves cached usage after an unreadable billing response', async () => 
 
 // Mirrors the non-secret fields a real `grok login` session holds. Grok 2.0.21
 // reports "Not signed in" unless oidc_issuer and create_time are staged too.
-const unified = {
+const stagedUnified = {
   key: 'synthetic-session', auth_mode: 'oidc', expires_at: '2099-01-01T00:00:00Z',
   user_id: 'synthetic-user', oidc_issuer: 'https://issuer.example',
-  create_time: '2026-01-01T00:00:00Z', api_origin: 'https://api.example',
+  create_time: '2026-01-01T00:00:00Z',
 };
+const unified = { ...stagedUnified, api_origin: 'https://api.example' };
 const expired = { ...entry, expires_at: '2020-01-01T00:00:00Z' };
 
 test.each([
@@ -196,7 +197,8 @@ test.each([
   expect(options.env.GROK_AGENT_HOST_RUNTIME_DIR).toBe(path.join(options.env.HOME, 'runtime'));
   expect(options.env.XAI_API_KEY).toBeUndefined();
   expect(JSON.stringify(options)).not.toContain(unified.key);
-  expect(captured.auth).toEqual({ 'cursor::session': unified });
+  expect(captured.auth).toEqual({ 'cursor::session': stagedUnified });
+  expect(captured.auth['cursor::session']).not.toHaveProperty('api_origin');
   expect(JSON.parse(await fs.readFile(agent.authPath, 'utf8'))).toEqual(auth);
   await expect(fs.stat(options.env.HOME)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(normalizeAgentStatus(reader)).toMatchObject({
@@ -285,7 +287,8 @@ test('each unified usage probe gets the current session but not renewal credenti
     await writeAuth(auth);
     await reader.refresh();
     expect(reader.error).toBeNull();
-    expect(staged.at(-1)).toEqual({ 'cursor::session': { ...unified, key } });
+    expect(staged.at(-1)).toEqual({ 'cursor::session': { ...stagedUnified, key } });
+    expect(staged.at(-1)['cursor::session']).not.toHaveProperty('api_origin');
     expect(await fs.readFile(agent.authPath, 'utf8')).toBe(JSON.stringify(auth));
   }
   expect(execFile).toHaveBeenCalledTimes(2);

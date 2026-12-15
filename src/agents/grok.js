@@ -27,7 +27,7 @@ function activeKey(entry) {
 // Never stage renewal credentials or arbitrary additional login fields.
 // The CLI treats a session without its OIDC issuer and creation time as
 // signed out, so those non-secret fields travel with the access key.
-const SESSION_FIELDS = ['auth_mode', 'expires_at', 'user_id', 'oidc_issuer', 'create_time', 'api_origin'];
+const SESSION_FIELDS = ['auth_mode', 'expires_at', 'user_id', 'oidc_issuer', 'create_time'];
 
 function usageSession(entry) {
   const session = { key: entry.key };
