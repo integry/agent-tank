@@ -7,16 +7,9 @@ const { formatUsage, formatUsageExtras } = require('./usage-formatters');
 const { normalizeAgentStatus } = require('./usage-normalizer');
 const { clientScript } = require('./client-script');
 const { getStatusBadgeClass, getStatusText } = require('./public-status');
+const { getAgentDisplayName } = require('./agent-names');
 
 const styles = fs.readFileSync(path.join(__dirname, 'status-page.css'), 'utf8');
-const AGENT_DISPLAY_NAMES = {
-  agy: 'Antigravity',
-};
-
-function getAgentDisplayName(name) {
-  if (AGENT_DISPLAY_NAMES[name]) return AGENT_DISPLAY_NAMES[name];
-  return name.charAt(0).toUpperCase() + name.slice(1);
-}
 
 function escapeHtml(value) {
   return String(value)

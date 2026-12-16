@@ -25,6 +25,18 @@ describe('statusPage', () => {
     expect(html).not.toContain('Failed to sign in');
   });
 
+  it('renders OpenCode with its product capitalisation', () => {
+    const html = statusPage({
+      opencode: {
+        usage: null, metadata: null, lastUpdated: null, error: 'No OpenCode Go subscription in this OpenCode workspace',
+        auth: null, isRefreshing: false, publicStatus: null,
+      },
+    });
+    expect(html).toContain('<span>OpenCode</span>');
+    expect(html).toContain('title="Refresh OpenCode"');
+    expect(html).not.toContain('Opencode');
+  });
+
   it('renders Antigravity as the agy display name', () => {
     const html = statusPage({
       agy: {

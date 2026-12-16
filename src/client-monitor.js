@@ -1,8 +1,11 @@
 // Client-side JavaScript for background monitoring feature
 // This module exports a string containing the monitor tracking code
 
+const { agentNamesScript } = require('./agent-names');
+
 const monitorScript = `
     // ===== Background Monitor Feature =====
+    ${agentNamesScript}
     // Monitoring is ALWAYS ON - "Automatic" tracks highest usage, "Manual" pins a specific metric
 
     // Find the metric with the highest usage percentage across all providers
@@ -183,7 +186,7 @@ const monitorScript = `
       const { percent, color, agent, label } = trackedMetric;
 
       // Update page title: XX% Agent | Agent Tank (clean format for squeezed tabs)
-      const agentName = agent === 'agy' ? 'Antigravity' : agent.charAt(0).toUpperCase() + agent.slice(1);
+      const agentName = getAgentDisplayName(agent);
       document.title = \`\${percent}% \${agentName} | Agent Tank\`;
 
       // Generate favicon using Canvas API
@@ -204,7 +207,7 @@ const monitorScript = `
 
         // Send browser notification
         if ('Notification' in window && Notification.permission === 'granted') {
-          const agentName = agent === 'agy' ? 'Antigravity' : agent.charAt(0).toUpperCase() + agent.slice(1);
+          const agentName = getAgentDisplayName(agent);
           new Notification('Agent Tank Warning', {
             body: \`\${agentName} \${label} is at \${percent}% usage!\`,
             icon: '/favicon.ico',
