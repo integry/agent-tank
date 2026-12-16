@@ -1,3 +1,5 @@
+jest.mock('node-pty', () => ({ spawn: jest.fn() }), { virtual: true });
+
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -12,32 +14,44 @@ const {
   resolveOpenCodeGoKey,
 } = require('../../../src/agents/opencode');
 const { normalizeAgentStatus } = require('../../../src/usage-normalizer');
+const { attachPaceEvaluation } = require('../../../src/pace-attachment');
 const { formatUsage } = require('../../../src/usage-formatters');
 const { extractUsageMetrics } = require('../../../src/snapshot-metrics');
 const { normalizeAgentSpecs } = require('../../../src/agent-config');
 
+let tmpDir;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-tank-opencode-test-'));
+  jest.replaceProperty(process, 'env', {
+    ...process.env,
+    HOME: tmpDir,
+    USERPROFILE: tmpDir,
+    XDG_DATA_HOME: path.join(tmpDir, 'xdg'),
+    OPENCODE_GO_API_KEY: '',
+  });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
 describe('OpenCodeAgent (OpenCode Go)', () => {
-  let tmpDir;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-tank-opencode-test-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
 
   describe('resolveOpenCodeGoKey', () => {
-    it('prefers OPENCODE_GO_API_KEY env var over auth.json', () => {
-      fs.writeFileSync(
-        path.join(tmpDir, 'auth.json'),
-        JSON.stringify({ 'opencode-go': { type: 'api', key: 'file-secret-key' } })
-      );
-      const key = resolveOpenCodeGoKey({
-        configPath: tmpDir,
-        env: { OPENCODE_GO_API_KEY: 'env-secret-key' },
-      });
-      expect(key).toBe('env-secret-key');
+    it('uses the environment key then XDG login only for the default account', () => {
+      const globalDir = path.join(process.env.XDG_DATA_HOME, 'opencode');
+      fs.mkdirSync(globalDir, { recursive: true });
+      fs.writeFileSync(path.join(globalDir, 'auth.json'), JSON.stringify({ 'opencode-go': { key: 'default' } }));
+      expect(resolveOpenCodeGoKey()).toBe('default');
+      process.env.OPENCODE_GO_API_KEY = 'ambient';
+      expect(resolveOpenCodeGoKey()).toBe('ambient');
+      expect(resolveOpenCodeGoKey({ configPath: tmpDir })).toBeNull();
+      fs.writeFileSync(path.join(tmpDir, 'auth.json'), '{');
+      expect(resolveOpenCodeGoKey({ configPath: tmpDir })).toBeNull();
+      delete process.env.OPENCODE_GO_API_KEY;
+      expect(resolveOpenCodeGoKey({ configPath: tmpDir })).toBeNull();
     });
 
     it('reads opencode-go.key directly from configPath/auth.json', () => {
@@ -70,8 +84,11 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
         expect(candidateAuthPaths(cfgDir, isolatedEnv)).toEqual([
           path.join(cfgDir, 'auth.json'),
           siblingAuth,
-          path.join(tmpDir, 'empty-global', 'opencode', 'auth.json'),
         ]);
+      });
+
+      it('does not map arbitrary named configs to the same shared login', () => {
+        expect(resolveOpenCodeGoKey({ configPath: path.join(fakeHome, '.config', 'work') })).toBeNull();
       });
 
       it('returns the sibling key for configPath <home>/.config/opencode', () => {
@@ -95,7 +112,6 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       it('adds no sibling candidate for a configPath outside a .config directory', () => {
         expect(candidateAuthPaths(tmpDir, isolatedEnv)).toEqual([
           path.join(tmpDir, 'auth.json'),
-          path.join(tmpDir, 'empty-global', 'opencode', 'auth.json'),
         ]);
       });
     });
@@ -136,6 +152,11 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
         resetsIn: '20d 14h',
         label: 'Monthly limit',
       });
+    });
+
+    it('discards invalid reset timestamps', () => {
+      const { weekly } = parseOpenCodeUsagePayload({ usage: { weekly: { percent: 5, resetsAt: 'bad-date' } } });
+      expect(weekly).toMatchObject({ resetsAt: null, resetsIn: null, resetsInSeconds: null });
     });
 
     it('throws when usage object is missing', () => {
@@ -216,17 +237,20 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       expect(agent.error).not.toContain(secretKey);
     });
 
-    it('handles missing auth key cleanly', async () => {
-      const prev = process.env.OPENCODE_GO_API_KEY;
-      delete process.env.OPENCODE_GO_API_KEY;
-      try {
-        const agent = new OpenCodeAgent({ configPath: tmpDir });
-        await agent.refresh();
-        expect(agent.auth).toMatchObject({ state: 'unauthenticated' });
-        expect(agent.error).toContain('OpenCode Go API key not found');
-      } finally {
-        if (prev !== undefined) process.env.OPENCODE_GO_API_KEY = prev;
+    it('uses each configured key, without falling back when another account is missing', async () => {
+      process.env.OPENCODE_GO_API_KEY = 'ambient';
+      const httpGet = jest.fn(async () => ({ statusCode: 200, body: '{"usage":{"weekly":{"percent":1}}}' }));
+      for (const id of ['work', 'personal']) {
+        const configPath = path.join(tmpDir, id);
+        fs.mkdirSync(configPath);
+        fs.writeFileSync(path.join(configPath, 'auth.json'), JSON.stringify({ 'opencode-go': { key: id } }));
+        await new OpenCodeAgent({ configPath, httpGet }).refresh();
       }
+      const missing = new OpenCodeAgent({ configPath: tmpDir, httpGet });
+      await missing.refresh();
+      expect(missing.auth).toMatchObject({ state: 'unauthenticated' });
+      expect(missing.error).toContain('OpenCode Go API key not found');
+      expect(httpGet.mock.calls.map(([, headers]) => headers.Authorization)).toEqual(['Bearer work', 'Bearer personal']);
     });
 
     it('accepts opencode in normalizeAgentSpecs', () => {
@@ -263,8 +287,38 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       expect(html).toContain('2h 30m');
       expect(html).toContain('3d');
       expect(html).toContain('15d');
-      expect(html).toContain('title="2026-12-25T12:00:00Z"');
+      expect(html).toContain('title="2026-12-25T12:00:00.000Z"');
       expect(html.match(/time-progress-bar/g)).toHaveLength(3);
+    });
+
+    it('renders the attached pace evaluation when usage outpaces the cycle', () => {
+      const data = { weekly: { percentUsed: 75, resetsIn: '6d', resetsInSeconds: 6 * 86400 } };
+      attachPaceEvaluation('opencode', data);
+      expect(formatUsage('opencode', data)).toContain('pace-warning');
+    });
+
+    it('keeps the pace warning on dashboard refresh and clears it when the pace falls', () => {
+      const { autoRefreshScript } = require('../../../src/client-auto-refresh');
+      const value = { insertAdjacentHTML: jest.fn() };
+      const wrapper = { style: {}, querySelector: sel => sel === '.usage-value' ? value : null };
+      const row = {
+        dataset: {}, classList: { remove() {}, add() {} }, querySelector: () => null,
+        closest: () => ({ querySelector: () => wrapper }),
+      };
+      const dashboard = {
+        document: { querySelector: sel => sel.startsWith('.usage-item') ? row : null },
+        autoRefreshConfig: {}, console: { log() {}, warn() {}, error() {} },
+        fetch: async () => ({ ok: true, json: async () => ({ autoRefresh: { enabled: false } }) }),
+      };
+      require('node:vm').runInNewContext(autoRefreshScript, dashboard);
+      for (const percentUsed of [75, 1]) {
+        const data = { weekly: { percentUsed, resetsIn: '6d', resetsInSeconds: 6 * 86400 } };
+        attachPaceEvaluation('opencode', data);
+        dashboard.updateMetricDOM(dashboard.extractOpenCodeMetrics(data)[0]);
+      }
+      expect(value.textContent).toBe('6d');
+      expect(value.insertAdjacentHTML).toHaveBeenCalledTimes(1);
+      expect(value.insertAdjacentHTML).toHaveBeenCalledWith('beforeend', expect.stringContaining('pace-warning'));
     });
 
     it('scopes metric ids to the configured account id', () => {

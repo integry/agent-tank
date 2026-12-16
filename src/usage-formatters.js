@@ -255,7 +255,7 @@ function formatOpenCodeUsage(usage, agentId = 'opencode') {
     const percent = data.percentUsed ?? 0;
     const isZero = percent === 0;
     const resetsIn = data.resetsIn || '';
-    const paceData = data.pace || null;
+    const paceData = Number.isFinite(data.paceEval?.paceRatio) ? data.paceEval : data.pace || null;
 
     html += '<div class="model-container">';
     html += usageItem(label, percent, '% used', { isZero, agentName: agentId, resetsIn, metricId: `${agentId}-${slug}` });

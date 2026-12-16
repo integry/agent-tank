@@ -86,7 +86,7 @@ function siblingDataDir(configPath) {
   let configHome = null;
   if (path.basename(resolved) === '.config') {
     configHome = resolved;
-  } else if (path.basename(path.dirname(resolved)) === '.config') {
+  } else if (path.basename(resolved) === 'opencode' && path.basename(path.dirname(resolved)) === '.config') {
     configHome = path.dirname(resolved);
   }
   if (!configHome) return null;
@@ -99,16 +99,17 @@ function candidateAuthPaths(configPath, env = process.env) {
     paths.push(path.join(configPath, 'auth.json'));
     const dataDir = siblingDataDir(configPath);
     if (dataDir) paths.push(path.join(dataDir, 'auth.json'));
+    return paths;
   }
   const xdgData = env.XDG_DATA_HOME && env.XDG_DATA_HOME.trim()
     ? env.XDG_DATA_HOME.trim()
     : path.join(os.homedir(), '.local', 'share');
-  paths.push(path.join(xdgData, 'opencode', 'auth.json'));
-  return [...new Set(paths)];
+  return [path.join(xdgData, 'opencode', 'auth.json')];
 }
 
 function resolveOpenCodeGoKey({ configPath = null, env = process.env } = {}) {
-  const envKey = env.OPENCODE_GO_API_KEY;
+  // A named account must never silently use the default account's quota.
+  const envKey = configPath ? null : env.OPENCODE_GO_API_KEY;
   if (typeof envKey === 'string' && envKey.trim()) {
     return envKey.trim();
   }
@@ -129,10 +130,9 @@ function normalizeWindowEntry(entry, label, nowMs = Date.now()) {
   if (typeof rawPercent !== 'number' || !Number.isFinite(rawPercent)) return null;
   const percentUsed = Math.round(Math.min(100, Math.max(0, rawPercent)) * 100) / 100;
   const percentLeft = Math.round((100 - percentUsed) * 100) / 100;
-  const resetsAt = typeof entry.resetsAt === 'string' && entry.resetsAt ? entry.resetsAt : null;
-  const resetsInSeconds = resetsAt && !Number.isNaN(Date.parse(resetsAt))
-    ? Math.max(0, Math.floor((Date.parse(resetsAt) - nowMs) / 1000))
-    : null;
+  const resetMs = typeof entry.resetsAt === 'string' ? Date.parse(entry.resetsAt) : NaN;
+  const resetsAt = Number.isFinite(resetMs) ? new Date(resetMs).toISOString() : null;
+  const resetsInSeconds = resetsAt ? Math.max(0, Math.floor((resetMs - nowMs) / 1000)) : null;
   return {
     percentUsed,
     percentLeft,
@@ -202,7 +202,9 @@ class OpenCodeAgent extends BaseAgent {
     try {
       const apiKey = resolveOpenCodeGoKey({ configPath: this.configPath });
       if (!apiKey) {
-        const msg = 'OpenCode Go API key not found in auth.json or OPENCODE_GO_API_KEY';
+        const msg = this.configPath
+          ? 'OpenCode Go API key not found in the selected account’s auth.json'
+          : 'OpenCode Go API key not found in auth.json or OPENCODE_GO_API_KEY';
         this.auth = { state: 'unauthenticated', message: msg };
         this.error = this.usage ? `${msg} — using cached data` : msg;
         this.lastUpdated = new Date().toISOString();

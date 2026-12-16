@@ -3,6 +3,7 @@
 
 const { colorHelpers, timeHelpers, metricExtractors } = require('./client-auto-refresh-helpers');
 const { renderUsageExtras } = require('./usage-formatters');
+const { formatEtaString, formatPaceWarning } = require('./pace-evaluator');
 
 const autoRefreshScript = `
     // ===== Auto-Refresh System (XHR-based) =====
@@ -14,6 +15,8 @@ ${metricExtractors}
 
     // Shared with the server-side card renderer (src/usage-formatters.js)
     ${renderUsageExtras.toString()}
+    ${formatEtaString.toString()}
+    ${formatPaceWarning.toString()}
 
     // Redraw a card's context-window and credits rows
     function updateUsageExtras(agentId, contextWindow, credits) {
@@ -110,6 +113,12 @@ ${metricExtractors}
             const resetValue = resetWrapper.querySelector('.usage-value');
             if (resetValue) {
               resetValue.textContent = resetsIn;
+              if (Number.isFinite(metric.paceEval?.paceRatio) && metric.paceEval.isBurningFast) {
+                const { paceRatio, etaSeconds } = metric.paceEval;
+                resetValue.insertAdjacentHTML('beforeend', formatPaceWarning({
+                  paceRatio, isBurningFast: true, etaSeconds: Number.isFinite(etaSeconds) ? etaSeconds : null
+                }));
+              }
             }
             // Update time progress bar
             const timeProgressFill = resetWrapper.querySelector('.time-progress-fill');

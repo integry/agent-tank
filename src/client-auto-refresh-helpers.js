@@ -154,6 +154,7 @@ const metricExtractors = `
           percent: data.percentUsed ?? 0,
           resetsIn: data.resetsIn || '',
           resetsAt: data.resetsAt || '',
+          paceEval: data.paceEval,
           cycle
         });
       }
