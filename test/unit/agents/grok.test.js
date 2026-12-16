@@ -329,6 +329,26 @@ posixScratch('leftover temporary homes', () => {
     await expect(fs.stat(path.join(agent.configPath, 'auth.json'))).resolves.toBeTruthy();
   });
 
+  test('an incomplete private root does not block a probe or get adopted', async () => {
+    await fs.mkdir(scratch, { mode: 0o700 });
+    const original = await fs.lstat(scratch);
+    const execFile = jest.fn(async (_command, _args, options) => {
+      expect(path.dirname(options.env.HOME)).toBe(tempDir);
+      expect((await fs.lstat(options.env.HOME)).mode & 0o777).toBe(0o700);
+      expect(await fs.readdir(scratch)).toEqual([]);
+      return ok;
+    });
+    const reader = createReader(execFile);
+    await reader.refresh();
+    expect(reader.error).toBeNull();
+    expect(execFile).toHaveBeenCalledTimes(1);
+    expect(await fs.readdir(tempDir)).toEqual([path.basename(scratch)]);
+    const after = await fs.lstat(scratch);
+    expect(after.ino).toBe(original.ino);
+    expect(after.mode).toBe(original.mode);
+    expect(await fs.readdir(scratch)).toEqual([]);
+  });
+
   test.each(['symlink', 'file', 'unmarked directory', 'shared mode'])(
     'does not stage or change an unsafe scratch root (%s)', async (kind) => {
       const ownedElsewhere = path.join(tempDir, 'unrelated');
@@ -339,6 +359,9 @@ posixScratch('leftover temporary homes', () => {
       else if (kind === 'file') await fs.writeFile(scratch, 'unrelated file');
       else {
         await fs.mkdir(scratch, { mode: 0o700 });
+        if (kind === 'unmarked directory') {
+          await fs.writeFile(path.join(scratch, 'keep'), 'unrelated contents');
+        }
         if (kind === 'shared mode') {
           await fs.writeFile(path.join(scratch, '.agent-tank-grok-v1'), '', { mode: 0o600 });
           await fs.chmod(scratch, 0o755);
@@ -353,6 +376,9 @@ posixScratch('leftover temporary homes', () => {
       expect((await fs.lstat(scratch)).mode).toBe(before.mode);
       await expect(fs.readFile(unrelatedFile, 'utf8')).resolves.toBe('untouched');
       if (kind === 'file') await expect(fs.readFile(scratch, 'utf8')).resolves.toBe('unrelated file');
+      if (kind === 'unmarked directory') {
+        await expect(fs.readFile(path.join(scratch, 'keep'), 'utf8')).resolves.toBe('unrelated contents');
+      }
     }
   );
 

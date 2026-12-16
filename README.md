@@ -400,7 +400,9 @@ service (about 390 MB) is unpacked once into `~/.agent-tank/grok-runtime` and
 reused by every check, so allow that much free disk for the first check.
 On POSIX, stale-home cleanup is limited to private homes recorded by Agent Tank
 in its marked scratch directory. It does not touch older loose temporary
-directories. Other systems only clean up the current invocation's home.
+directories. During scratch initialization, or on systems without POSIX owner
+checks, an isolated one-off home is cleaned up only by the invocation that
+created it.
 
 Grok owns login and token renewal. Agent Tank reads the current credentials
 on each quota check, never edits the source file, and never forwards refresh

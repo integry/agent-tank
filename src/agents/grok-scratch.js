@@ -30,27 +30,40 @@ function marker(root, name) {
     privateMode(stat, 0o600) ? stat : null;
 }
 
-function checkScratch(root) {
+function checkScratchDirectory(root) {
   checkTempAncestors(path.dirname(root));
   const stat = lstatSync(root);
-  if (!stat.isDirectory() || stat.uid !== UID || !privateMode(stat, 0o700) || !marker(root, ROOT_MARK)) {
+  if (!stat.isDirectory() || stat.uid !== UID || !privateMode(stat, 0o700)) {
     throw new Error('Unverified Grok scratch root');
   }
   return stat;
 }
 
-function openScratch(tempDir) {
-  const temp = realpathSync(tempDir);
+function checkScratch(root) {
+  const stat = checkScratchDirectory(root);
+  if (!marker(root, ROOT_MARK)) throw new Error('Unverified Grok scratch marker');
+  return stat;
+}
+
+function openScratch(temp) {
   checkTempAncestors(temp);
   // Keep the new component short: macOS already gives TMPDIR a long prefix,
   // and the Grok leader's Unix socket has a small kernel path limit.
   const root = path.join(temp, 'at-g-' + UID);
+  let created = false;
   try {
     mkdirSync(root, { mode: 0o700 });
-    writeFileSync(path.join(root, ROOT_MARK), '', { flag: 'wx', mode: 0o600 });
+    created = true;
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
+  checkScratchDirectory(root);
+  if (created) writeFileSync(path.join(root, ROOT_MARK), '', { flag: 'wx', mode: 0o600 });
+  // Another launch can be between mkdir and its exclusive marker write, or
+  // a previous launch can have died in that interval. Keep the unmarked
+  // directory exactly as found; one fresh home outside it can still run.
+  if (!lstatSync(path.join(root, ROOT_MARK), { throwIfNoEntry: false }) &&
+      readdirSync(root).length === 0) return null;
   return { root, stat: checkScratch(root) };
 }
 
@@ -111,14 +124,22 @@ function sweepScratch(scratch) {
   }
 }
 
-function createUsageHome(tempDir) {
-  // On systems without POSIX owner/mode information, do not persist a reaper
-  // namespace. Only the exact just-created home may be cleaned up on return.
-  if (UID === undefined) {
-    const home = mkdtempSync(path.join(tempDir, 'tank-grok-' + process.pid + '-'));
-    return { home, stat: lstatSync(home) };
+function createTransientHome(temp) {
+  const prefix = UID === undefined ? 'tank-grok-' : 'g-';
+  const home = mkdtempSync(path.join(temp, prefix + process.pid + '-'));
+  const stat = lstatSync(home);
+  if (!stat.isDirectory() || (UID !== undefined && (stat.uid !== UID || !privateMode(stat, 0o700)))) {
+    throw new Error('Unverified Grok temporary home');
   }
-  const scratch = openScratch(tempDir);
+  return { home, stat };
+}
+
+function createUsageHome(tempDir) {
+  // Without POSIX owner/mode information, never persist a reaper namespace.
+  if (UID === undefined) return createTransientHome(tempDir);
+  const temp = realpathSync(tempDir);
+  const scratch = openScratch(temp);
+  if (!scratch) return createTransientHome(temp);
   sweepScratch(scratch);
   const home = mkdtempSync(path.join(scratch.root, 'g-' + process.pid + '-'));
   const name = path.basename(home);
@@ -139,8 +160,9 @@ function disposeUsageHome(record) {
     disposedHomes.set(record.home, { record, disposedAt: Date.now() });
     removeMarkedHome(record.scratch, record.name);
   } else {
+    if (UID !== undefined) checkTempAncestors(path.dirname(record.home));
     const stat = lstatSync(record.home, { throwIfNoEntry: false });
-    if (stat?.isDirectory() && sameEntry(record.stat, stat)) {
+    if (stat?.isDirectory() && (UID === undefined || stat.uid === UID) && sameEntry(record.stat, stat)) {
       rmSync(record.home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
     }
   }
