@@ -1,10 +1,11 @@
+const { createHash } = require('node:crypto');
 const http = require('node:http');
 const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { BaseAgent } = require('./base.js');
 const logger = require('../logger.js');
-const { DEFAULT_DATABASE, newestGoLogin } = require('./opencode-credentials.js');
+const { DEFAULT_DATABASE, selectGoLogin } = require('./opencode-credentials.js');
 const pkg = require('../../package.json');
 
 const OPENCODE_GO_USAGE_URL = 'https://opencode.ai/zen/go/v1/usage';
@@ -115,11 +116,7 @@ function resolveOpenCodeGoKey({ configPath = null, env = process.env, loadSqlite
   const databaseName = !configPath && env.OPENCODE_DB && env.OPENCODE_DB.trim()
     ? env.OPENCODE_DB.trim()
     : DEFAULT_DATABASE;
-  for (const dataDir of candidateDataDirs(configPath, env)) {
-    const login = newestGoLogin(dataDir, { databaseName, loadSqlite });
-    if (login) return login.key;
-  }
-  return null;
+  return selectGoLogin(candidateDataDirs(configPath, env), { databaseName, loadSqlite })?.key ?? null;
 }
 
 /** True when a 403 body says the workspace has no OpenCode Go subscription. */
@@ -173,6 +170,8 @@ function parseOpenCodeUsagePayload(payload, nowMs = Date.now()) {
 }
 
 class OpenCodeAgent extends BaseAgent {
+  #credentialFingerprint = null;
+
   constructor(options = {}) {
     super('opencode', 'opencode');
     this.configPath = options.configPath || null;
@@ -208,12 +207,20 @@ class OpenCodeAgent extends BaseAgent {
 
     try {
       const apiKey = resolveOpenCodeGoKey({ configPath: this.configPath });
+      // Only reuse usage when we can still resolve the credential that produced it.
+      const fingerprint = apiKey ? createHash('sha256').update(apiKey).digest('hex') : null;
+      if (fingerprint !== this.#credentialFingerprint || !fingerprint) {
+        this.usage = null;
+        this.usageUpdatedAt = null;
+        this.metadata = null;
+      }
+      this.#credentialFingerprint = fingerprint;
       if (!apiKey) {
         const msg = this.configPath
           ? 'OpenCode Go API key not found in the selected account’s OpenCode login'
           : 'OpenCode Go API key not found in the OpenCode login or OPENCODE_GO_API_KEY';
         this.auth = { state: 'unauthenticated', message: msg, action: LOGIN_ACTION };
-        this.error = this.usage ? `${msg} — using cached data` : msg;
+        this.error = msg;
         this.lastUpdated = new Date().toISOString();
         return;
       }

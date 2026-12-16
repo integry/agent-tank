@@ -127,6 +127,12 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
         expect(resolveOpenCodeGoKey({ configPath: cfgDir, env: isolatedEnv })).toBe('direct-key');
       });
 
+      itIfSqlite('uses a sibling database Go account over a stale direct config login', () => {
+        fs.writeFileSync(path.join(cfgDir, 'auth.json'), JSON.stringify({ 'opencode-go': { key: 'stale-direct' } }));
+        writeOpenCode2Database(path.dirname(siblingAuth), 'current-go-key');
+        expect(resolveOpenCodeGoKey({ configPath: cfgDir, env: isolatedEnv })).toBe('current-go-key');
+      });
+
       it('also resolves the sibling when configPath is <home>/.config itself', () => {
         const configHome = path.join(fakeHome, '.config');
         expect(candidateAuthPaths(configHome, isolatedEnv)).toContain(siblingAuth);
@@ -312,6 +318,41 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       await agent.refresh();
       expect(agent.error).toBe('No OpenCode Go subscription in this OpenCode workspace — using cached data');
       expect(agent.usage.weekly.percentUsed).toBe(7);
+    });
+
+    it('retains the same credential’s usage on transient errors but clears it on a switch or disappearance', async () => {
+      const file = path.join(tmpDir, 'auth.json');
+      const setKey = key => fs.writeFileSync(file, JSON.stringify({ 'opencode-go': { key } }));
+      const httpGet = jest.fn()
+        .mockResolvedValueOnce({ statusCode: 200, body: '{"usage":{"weekly":{"percent":7}}}' })
+        .mockResolvedValueOnce({ statusCode: 503, body: '' })
+        .mockResolvedValueOnce({ statusCode: 403, body: JSON.stringify({
+          error: { type: 'EntitlementError', message: "This workspace doesn't have OpenCode Go" }
+        }) })
+        .mockResolvedValueOnce({ statusCode: 200, body: '{"usage":{"weekly":{"percent":29}}}' });
+      const agent = new OpenCodeAgent({ configPath: tmpDir, httpGet });
+
+      setKey('account-a');
+      await agent.refresh();
+      const lastUsage = agent.usageUpdatedAt;
+      await agent.refresh();
+      expect(agent.usage.weekly.percentUsed).toBe(7);
+      expect(agent.usageUpdatedAt).toBe(lastUsage);
+      expect(agent.error).toContain('using cached data');
+
+      setKey('account-b');
+      await agent.refresh();
+      expect(httpGet.mock.calls[2][1].Authorization).toBe('Bearer account-b');
+      expect(agent.getStatus()).toMatchObject({ usage: null, usageUpdatedAt: null, metadata: null, auth: null });
+      expect(agent.error).toBe('No OpenCode Go subscription in this OpenCode workspace');
+      await agent.refresh();
+      expect(agent.usage.weekly.percentUsed).toBe(29);
+
+      fs.unlinkSync(file);
+      await agent.refresh();
+      expect(agent.getStatus()).toMatchObject({ usage: null, usageUpdatedAt: null, metadata: null });
+      expect(agent.error).not.toContain('using cached data');
+      expect(httpGet).toHaveBeenCalledTimes(4);
     });
 
     it('still treats any other HTTP 403 as a rejected login', async () => {

@@ -5,9 +5,9 @@
  * - OpenCode 2 imports that file once into the `credential` table of `opencode.db` (same directory) and
  *   from then on saves logins only there, one row per account, the active one first.
  *
- * OpenCode 1.16 already has an empty `credential` table and both versions keep writing the database, so
- * neither file's age tells which version is in use. When both stores hold a Go login, the one saved most
- * recently is the current one. The database is only ever opened read-only: OpenCode owns it.
+ * Prefer a usable OpenCode 2 Go record over legacy JSON, which can remain after migration.
+ * The JSON file's modification time also changes when unrelated providers save credentials.
+ * The database is only ever opened read-only: OpenCode owns it.
  */
 
 const fs = require('node:fs');
@@ -26,14 +26,14 @@ function cleanKey(key) {
 
 /**
  * @param {string} authPath - OpenCode 1 `auth.json`
- * @returns {{ key: string, savedMs: number, source: 'auth.json' }|null}
+ * @returns {{ key: string, source: 'auth.json' }|null}
  */
 function readLegacyGoLogin(authPath) {
   try {
     const parsed = JSON.parse(fs.readFileSync(authPath, 'utf8'));
     const entry = parsed && typeof parsed === 'object' ? parsed[INTEGRATION_ID] : null;
     const key = cleanKey(entry && typeof entry === 'object' ? entry.key : null);
-    return key ? { key, savedMs: fs.statSync(authPath).mtimeMs, source: 'auth.json' } : null;
+    return key ? { key, source: 'auth.json' } : null;
   } catch {
     // Missing or malformed: OpenCode is mid-write or this account has no login.
     return null;
@@ -44,7 +44,7 @@ function readLegacyGoLogin(authPath) {
  * @param {string} databasePath - OpenCode `opencode.db`
  * @param {Object} [options]
  * @param {Function} [options.loadSqlite] - Loader for `node:sqlite` (Node.js 22.5+), injectable for tests
- * @returns {{ key: string, savedMs: number, source: 'opencode.db' }|null}
+ * @returns {{ key: string, savedMs: number, active: boolean, source: 'opencode.db' }|null}
  */
 function readDatabaseGoLogin(databasePath, { loadSqlite = loadNodeSqlite } = {}) {
   if (!fs.existsSync(databasePath)) return null;
@@ -53,12 +53,12 @@ function readDatabaseGoLogin(databasePath, { loadSqlite = loadNodeSqlite } = {})
     const { DatabaseSync } = loadSqlite();
     db = new DatabaseSync(databasePath, { readOnly: true });
     // OpenCode's own choice: the active account, else the newest. Imported rows have no active flag.
-    const row = db.prepare(`SELECT value, time_updated FROM credential WHERE integration_id = ?
+    const row = db.prepare(`SELECT value, time_updated, active FROM credential WHERE integration_id = ?
       ORDER BY active DESC, time_created DESC, id DESC LIMIT 1`).get(INTEGRATION_ID);
     if (!row) return null;
     const value = JSON.parse(row.value);
     const key = value && value.type === 'key' ? cleanKey(value.key) : null;
-    return key ? { key, savedMs: Number(row.time_updated) || 0, source: 'opencode.db' } : null;
+    return key ? { key, savedMs: Number(row.time_updated) || 0, active: Number(row.active) > 0, source: 'opencode.db' } : null;
   } catch {
     // No node:sqlite, an OpenCode 1 database without the table, or a file that is not a database.
     return null;
@@ -68,24 +68,27 @@ function readDatabaseGoLogin(databasePath, { loadSqlite = loadNodeSqlite } = {})
 }
 
 /**
- * @param {string} dataDir - Directory holding `auth.json` and/or the database
- * @param {Object} [options]
- * @param {string} [options.databaseName] - Database file name or absolute path (OpenCode's `OPENCODE_DB`)
- * @param {Function} [options.loadSqlite]
- * @returns {{ key: string, savedMs: number, source: string }|null} The most recently saved Go login
+ * Prefer a usable database login in any scoped directory before falling back to legacy JSON.
+ * Active database logins take precedence; otherwise preserve the caller's directory order.
  */
-function newestGoLogin(dataDir, { databaseName = DEFAULT_DATABASE, loadSqlite } = {}) {
-  const logins = [
-    readDatabaseGoLogin(path.resolve(dataDir, databaseName), { loadSqlite }),
-    readLegacyGoLogin(path.join(dataDir, 'auth.json')),
-  ].filter(Boolean);
-  if (logins.length === 0) return null;
-  return logins.reduce((newest, login) => (login.savedMs > newest.savedMs ? login : newest));
+function selectGoLogin(dataDirs, { databaseName = DEFAULT_DATABASE, loadSqlite } = {}) {
+  let fallbackDatabase = null;
+  for (const dir of dataDirs) {
+    const login = readDatabaseGoLogin(path.resolve(dir, databaseName), { loadSqlite });
+    if (login?.active) return login;
+    fallbackDatabase ??= login;
+  }
+  if (fallbackDatabase) return fallbackDatabase;
+  for (const dir of dataDirs) {
+    const login = readLegacyGoLogin(path.join(dir, 'auth.json'));
+    if (login) return login;
+  }
+  return null;
 }
 
 module.exports = {
   DEFAULT_DATABASE,
   readLegacyGoLogin,
   readDatabaseGoLogin,
-  newestGoLogin,
+  selectGoLogin,
 };

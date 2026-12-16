@@ -430,8 +430,9 @@ Agent Tank finds the OpenCode Go key in either OpenCode version:
   and saves later logins only there. Agent Tank picks the active OpenCode Go
   account, as OpenCode does. Reading it needs **Node.js 22.5+** (`node:sqlite`);
   set `OPENCODE_DB` if you moved the default account's database.
-- When both hold a key, the one saved most recently is used, so a new login in
-  either version takes effect on the next check without a restart.
+- A usable OpenCode 2 Go record takes precedence over legacy `auth.json` in the
+  configured account's supported directories. If no database has a usable Go
+  record, Agent Tank checks `auth.json` in directory order.
 
 Agent Tank opens the database read-only and never changes either file.
 `OPENCODE_GO_API_KEY` overrides both for the default account only; a named

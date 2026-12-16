@@ -415,6 +415,35 @@ describe('dashboard auto-refresh polling', () => {
     expect(vm.runInContext('CYCLE_DURATIONS.monthly', dashboard)).toBe(30 * 24 * 60 * 60);
   });
 
+  it('clears stale OpenCode rows and pin after usage disappears and shows fresh rows when it returns', async () => {
+    const id = 'go';
+    const agent = tank.createAgent({ provider: 'opencode', id });
+    const usage = {
+      innerHTML: '',
+      querySelectorAll: () => [...usage.innerHTML.matchAll(/class="usage-item[^"]*"[^>]*data-metric-id="([^"]+)"/g)]
+        .map(match => ({ dataset: { metricId: match[1] } })),
+    };
+    const card = { ...fakeCard(id), querySelector: sel => sel === '.usage' ? usage : null };
+    tank.agents.set(id, agent);
+    const dashboard = loadDashboard(handler, [card]);
+
+    agent.usage = { weekly: { percentUsed: 85 } };
+    usage.innerHTML = formatUsage('opencode', agent.usage, { agentId: id });
+    expect(usage.querySelectorAll()).toHaveLength(1);
+    dashboard.pinnedMetric = { agent: id, metricId: 'go-weekly' };
+    dashboard.clearPinning = jest.fn(() => { dashboard.pinnedMetric = null; });
+    agent.usage = null;
+    await dashboard.performAutoRefresh();
+    expect(dashboard.console.error).not.toHaveBeenCalled();
+    expect(usage.innerHTML).toBe('');
+    expect(dashboard.clearPinning).toHaveBeenCalledTimes(1);
+
+    agent.usage = { monthly: { percentUsed: 23 } };
+    await dashboard.performAutoRefresh();
+    expect(usage.innerHTML).toBe(formatUsage('opencode', agent.usage, { agentId: id }));
+    expect(dashboard.updatedMetrics).toContainEqual(expect.objectContaining({ metricId: 'go-monthly', percent: 23 }));
+  });
+
   describe('context window and credits rows', () => {
     function addCodexAccount(id, usage) {
       const agent = tank.createAgent({ provider: 'codex', id, alias: id });

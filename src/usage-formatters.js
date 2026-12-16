@@ -370,6 +370,7 @@ module.exports = {
   formatAgyUsage,
   formatCodexUsage,
   formatOpenCodeUsage,
+  OPENCODE_WINDOWS,
   formatUsageExtras,
   renderUsageExtras,
   usageItem,

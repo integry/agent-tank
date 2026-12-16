@@ -4,7 +4,7 @@ const path = require('node:path');
 const {
   readLegacyGoLogin,
   readDatabaseGoLogin,
-  newestGoLogin,
+  selectGoLogin,
 } = require('../../../src/agents/opencode-credentials');
 
 function loadSqlite() {
@@ -66,9 +66,9 @@ function writeDatabase(rows, { name = 'opencode.db', table = true } = {}) {
 }
 
 describe('readLegacyGoLogin (OpenCode 1 auth.json)', () => {
-  it('returns the opencode-go key with the file save time', () => {
+  it('returns the opencode-go key, not the file save time', () => {
     const file = writeLegacy({ 'opencode-go': { type: 'api', key: ' go-key ' } }, Date.UTC(2026, 0, 2));
-    expect(readLegacyGoLogin(file)).toEqual({ key: 'go-key', savedMs: Date.UTC(2026, 0, 2), source: 'auth.json' });
+    expect(readLegacyGoLogin(file)).toEqual({ key: 'go-key', source: 'auth.json' });
   });
 
   it('returns null for a missing file, malformed JSON or no opencode-go entry', () => {
@@ -85,7 +85,7 @@ describeIfSqlite('readDatabaseGoLogin (OpenCode 2 opencode.db)', () => {
       { integration: 'opencode', key: 'zen-key' },
       { integration: 'opencode-go', key: 'go-key', created: 5000, updated: 7000 },
     ]);
-    expect(readDatabaseGoLogin(file)).toEqual({ key: 'go-key', savedMs: 7000, source: 'opencode.db' });
+    expect(readDatabaseGoLogin(file)).toEqual({ key: 'go-key', savedMs: 7000, active: false, source: 'opencode.db' });
   });
 
   it('picks the active account, then the newest, as OpenCode does', () => {
@@ -133,38 +133,47 @@ describeIfSqlite('readDatabaseGoLogin (OpenCode 2 opencode.db)', () => {
   });
 });
 
-describeIfSqlite('newestGoLogin (both stores in one data directory)', () => {
+describeIfSqlite('selectGoLogin (both stores in one data directory)', () => {
   const later = Date.UTC(2026, 11, 16);
   const earlier = Date.UTC(2026, 11, 1);
 
   it('uses an OpenCode 2 login when there is no auth.json (fresh OpenCode 2 install)', () => {
     writeDatabase([{ key: 'v2-key', created: later }]);
-    expect(newestGoLogin(dir)).toMatchObject({ key: 'v2-key', source: 'opencode.db' });
+    expect(selectGoLogin([dir])).toMatchObject({ key: 'v2-key', source: 'opencode.db' });
   });
 
   it('uses auth.json when the database has no Go login (OpenCode 1.16)', () => {
     writeDatabase([]);
     writeLegacy({ 'opencode-go': { type: 'api', key: 'v1-key' } }, earlier);
-    expect(newestGoLogin(dir)).toMatchObject({ key: 'v1-key', source: 'auth.json' });
+    expect(selectGoLogin([dir])).toMatchObject({ key: 'v1-key', source: 'auth.json' });
   });
 
-  it('prefers whichever login was saved more recently', () => {
+  it('prefers the Go database record even after an unrelated JSON provider changes', () => {
     writeLegacy({ 'opencode-go': { type: 'api', key: 'v1-key' } }, earlier);
     writeDatabase([{ key: 'v2-key', created: earlier - 1000, updated: later }]);
-    expect(newestGoLogin(dir).key).toBe('v2-key');
+    expect(selectGoLogin([dir]).key).toBe('v2-key');
 
-    writeLegacy({ 'opencode-go': { type: 'api', key: 'v1-relogin' } }, later + 1000);
-    expect(newestGoLogin(dir).key).toBe('v1-relogin');
+    writeLegacy({ 'opencode-go': { type: 'api', key: 'v1-key' }, other: { type: 'api', key: 'updated' } }, later + 1000);
+    expect(selectGoLogin([dir]).key).toBe('v2-key');
+  });
+
+  it('prefers an active sibling Go record over an inactive direct database record', () => {
+    writeDatabase([{ key: 'stale-direct' }]);
+    const sibling = path.join(dir, 'sibling');
+    fs.mkdirSync(sibling);
+    fs.renameSync(writeDatabase([{ key: 'active-sibling', active: 1 }], { name: 'sibling.db' }),
+      path.join(sibling, 'opencode.db'));
+    expect(selectGoLogin([dir, sibling]).key).toBe('active-sibling');
   });
 
   it('reads a database with another file name when given one', () => {
     writeDatabase([{ key: 'custom-db-key' }], { name: 'custom.db' });
-    expect(newestGoLogin(dir)).toBeNull();
-    expect(newestGoLogin(dir, { databaseName: 'custom.db' }).key).toBe('custom-db-key');
-    expect(newestGoLogin(dir, { databaseName: path.join(dir, 'custom.db') }).key).toBe('custom-db-key');
+    expect(selectGoLogin([dir])).toBeNull();
+    expect(selectGoLogin([dir], { databaseName: 'custom.db' }).key).toBe('custom-db-key');
+    expect(selectGoLogin([dir], { databaseName: path.join(dir, 'custom.db') }).key).toBe('custom-db-key');
   });
 
   it('returns null when neither store has a Go login', () => {
-    expect(newestGoLogin(dir)).toBeNull();
+    expect(selectGoLogin([dir])).toBeNull();
   });
 });
