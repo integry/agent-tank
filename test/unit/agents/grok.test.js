@@ -269,6 +269,78 @@ test('defaults the shared runtime to the Agent Tank data folder', () => {
   expect(reader.runtimeDir).toBe(path.join(os.homedir(), '.agent-tank', 'grok-runtime'));
 });
 
+describe('leftover temporary homes', () => {
+  // Grok's background service outlives a killed `grok` for a moment and can
+  // write files back into a home Agent Tank already deleted.
+  let tempDir;
+  beforeEach(async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'grok-sweep-test-'));
+    await writeAuth({ 'cursor::session': unified });
+  });
+  afterEach(() => fs.rm(tempDir, { recursive: true, force: true }));
+
+  const ok = { stdout: JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: 1 }) };
+  const homes = () => fs.readdir(tempDir).then(names => names.filter(name => name.startsWith('tank-grok-')).sort());
+
+  test('names each home after the Agent Tank process that owns it', async () => {
+    const execFile = jest.fn(async (_command, _args, options) => {
+      expect(path.dirname(options.env.HOME)).toBe(tempDir);
+      expect(path.basename(options.env.HOME)).toMatch(new RegExp(`^tank-grok-${process.pid}-`));
+      return ok;
+    });
+    const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, tempDir, execFile });
+    await reader.refresh();
+    expect(reader.error).toBeNull();
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  test('removes homes of exited processes but keeps those of running ones and unrelated entries', async () => {
+    const dead = path.join(tempDir, 'tank-grok-999999999-abc123');
+    const live = path.join(tempDir, `tank-grok-${process.ppid}-def456`);
+    await fs.mkdir(path.join(dead, '.grok', 'agent-host'), { recursive: true });
+    await fs.writeFile(path.join(dead, '.grok', 'agent-host', 'data.sqlite'), '');
+    await fs.mkdir(live);
+    await fs.mkdir(path.join(tempDir, 'tank-grok-other'));
+    await fs.symlink(agent.configPath, path.join(tempDir, 'tank-grok-999999998-link'));
+    const execFile = jest.fn(async () => ok);
+    await new GrokAgent({ configPath: agent.configPath, runtimeDir, tempDir, execFile }).refresh();
+    expect(await homes()).toEqual([path.basename(live), 'tank-grok-999999998-link', 'tank-grok-other']);
+    await expect(fs.stat(path.join(agent.configPath, 'auth.json'))).resolves.toBeTruthy();
+  });
+
+  test('removes its own disposed home when the background service recreates it', async () => {
+    const used = [];
+    const execFile = jest.fn(async (_command, _args, options) => {
+      used.push(options.env.HOME);
+      return ok;
+    });
+    const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, tempDir, execFile });
+    await reader.refresh();
+    await fs.mkdir(path.join(used[0], '.grok', 'agent-host'), { recursive: true });
+    await reader.refresh();
+    expect(reader.error).toBeNull();
+    await expect(fs.stat(used[0])).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await homes()).toEqual([]);
+  });
+
+  test('forgets disposed homes after a minute so a long-running monitor stays bounded', async () => {
+    const used = [];
+    const execFile = jest.fn(async (_command, _args, options) => {
+      used.push(options.env.HOME);
+      return ok;
+    });
+    const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, tempDir, execFile });
+    await reader.refresh();
+    const later = Date.now() + 61_000;
+    jest.spyOn(Date, 'now').mockReturnValue(later);
+    await reader.refresh();
+    await fs.mkdir(used[0]);
+    await reader.refresh();
+    await expect(fs.stat(used[0])).resolves.toBeTruthy();
+    await fs.rm(used[0], { recursive: true });
+  });
+});
+
 test('a pending credential read cannot start a CLI after stop', async () => {
   await writeAuth({ 'cursor::session': unified });
   const execFile = jest.fn();

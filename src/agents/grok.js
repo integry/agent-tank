@@ -1,5 +1,5 @@
 const fs = require('node:fs/promises');
-const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const os = require('node:os');
@@ -99,6 +99,54 @@ function usageWindow(cycle, percent, reset, start) {
   };
 }
 
+const HOME_PREFIX = 'tank-grok-';
+const OWNED_HOME = /^tank-grok-(\d+)-/;
+// Homes this process deleted in the last minute, with when. Grok's background
+// service can outlive a killed `grok` for a moment and write files back into one.
+const disposedHomes = new Map();
+const LATE_WRITE_MS = 60_000;
+
+function processExited(pid) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return err.code === 'ESRCH';
+  }
+}
+
+// Never follow a link or touch another user's folder, and never let cleanup
+// fail a quota check.
+function removeOwnedHome(home) {
+  try {
+    const stat = lstatSync(home);
+    if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) return;
+    rmSync(home, { recursive: true, force: true });
+  } catch {
+    // Missing already, or busy: the next check tries again.
+  }
+}
+
+// Remove homes this process recently disposed of (in case they were recreated)
+// and homes left behind by Agent Tank processes that have exited.
+function sweepHomes(tempDir) {
+  const now = Date.now();
+  for (const [home, disposedAt] of disposedHomes) {
+    removeOwnedHome(home);
+    if (now - disposedAt > LATE_WRITE_MS) disposedHomes.delete(home);
+  }
+  let names;
+  try {
+    names = readdirSync(tempDir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const pid = Number(OWNED_HOME.exec(name)?.[1]);
+    if (pid && pid !== process.pid && processExited(pid)) removeOwnedHome(path.join(tempDir, name));
+  }
+}
+
 // The entrypoint calls process.exit() immediately after requestStop(). Stage
 // and dispose synchronously so a signal cannot interrupt credential setup or
 // leave an async finally block waiting for a child that ignores SIGTERM.
@@ -108,7 +156,10 @@ function disposeUsage(jobs, job) {
   try {
     if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    if (home) {
+      disposedHomes.set(home, Date.now());
+      rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    }
     jobs.delete(job);
   }
 }
@@ -122,7 +173,8 @@ async function unifiedUsage(session, agent) {
   const jobs = agent._usageJobs;
   const job = {};
   try {
-    const home = mkdtempSync(path.join(os.tmpdir(), 'tank-grok-'));
+    sweepHomes(agent.tempDir);
+    const home = mkdtempSync(path.join(agent.tempDir, `${HOME_PREFIX}${process.pid}-`));
     job.home = home;
     jobs.add(job);
     const config = path.join(home, '.grok');
@@ -158,6 +210,7 @@ class GrokAgent extends BaseAgent {
     super('grok', 'grok');
     this.configPath = options.configPath || path.join(os.homedir(), '.grok');
     this.authPath = path.join(this.configPath, 'auth.json');
+    this.tempDir = options.tempDir || os.tmpdir();
     this.runtimeDir = options.runtimeDir || path.join(os.homedir(), '.agent-tank', 'grok-runtime');
     this.execFile = options.execFile || promisify(execFile);
     this._usageJobs = new Set();
