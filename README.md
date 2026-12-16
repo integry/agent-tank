@@ -398,6 +398,9 @@ For a unified `cursor::session` login, install a Grok CLI that supports
 only that session, not a shared CLI process or an API key. Grok's background
 service (about 390 MB) is unpacked once into `~/.agent-tank/grok-runtime` and
 reused by every check, so allow that much free disk for the first check.
+On POSIX, stale-home cleanup is limited to private homes recorded by Agent Tank
+in its marked scratch directory. It does not touch older loose temporary
+directories. Other systems only clean up the current invocation's home.
 
 Grok owns login and token renewal. Agent Tank reads the current credentials
 on each quota check, never edits the source file, and never forwards refresh

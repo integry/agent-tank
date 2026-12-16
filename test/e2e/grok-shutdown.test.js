@@ -11,6 +11,7 @@ const posix = process.platform === 'win32' ? it.skip : it;
 posix.each(['shutdown', 'timeout'])('disposes of a running Grok CLI and private home on %s', async mode => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'grok-stop-'));
   const server = net.createServer();
+  const scratch = path.join(root, 'at-g-' + process.getuid());
   const auth = JSON.stringify({ 'cursor::session': { key: 'synthetic-session' } });
   let runner, socket;
   try {
@@ -43,7 +44,7 @@ setTimeout(() => process.exit(1), 6000);
     const exited = once(runner, 'exit', { signal: AbortSignal.timeout(4500) });
     [socket] = await connection;
     const disconnected = once(socket, 'close', { signal: AbortSignal.timeout(2500) });
-    const staged = () => fs.readdir(root).then(entries => entries.filter(item => item.startsWith('tank-grok-')));
+    const staged = () => fs.readdir(scratch).then(entries => entries.filter(item => item.startsWith('g-')));
     expect(await staged()).toHaveLength(1);
     if (mode === 'shutdown') runner.kill('SIGTERM');
     const [exit] = await Promise.all([exited, disconnected]);
