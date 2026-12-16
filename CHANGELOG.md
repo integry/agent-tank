@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Grok Build (`grok`): weekly or monthly subscription usage, reset time and pace. xAI logins are read from the billing endpoint; unified Grok 2 (`cursor::session`) logins run `grok usage --json` in a temporary home that receives only the selected session's access key, never its refresh token. Grok keeps ownership of login and token renewal: each check rereads `auth.json`, keeps the last reading on failure and picks up rotated credentials without a restart. Use `--agent grok` or `--agent grok:alias=/path/to/grok-home`. Grok's background service is unpacked once into `~/.agent-tank/grok-runtime` (about 390 MB) and reused by every check
+
+### Fixed
+
+- macOS: background usage polling no longer exhausts the system PTY pool. node-pty 1.1.0 leaked a `/dev/ptmx` descriptor on every spawn (two when a launch failed), so after enough refreshes other apps could not open a terminal and launches failed with `posix_spawnp failed.`. node-pty is now pinned to `1.2.0-beta.19`, which closes them ([#107](https://github.com/integry/agent-tank/issues/107)). If you hit this, restart Agent Tank once after upgrading to release the descriptors it already holds
+
 ## [0.10.0] - 2026-10-17
 
 Breaking: usage responses use a new canonical shape and history moved to SQLite. See [Upgrading from 0.9.x](README.md#upgrading-from-09x).

@@ -9,6 +9,7 @@ It supports:
 - Claude Code
 - Antigravity CLI
 - OpenAI Codex
+- Grok Build
 
 ## How It Gets the Data
 
@@ -19,6 +20,7 @@ Agent Tank reads usage directly from the local CLI tools you already use. It lau
 - Claude: runs `/usage`
 - Antigravity: runs `/usage`
 - Codex: prefers JSON-RPC `account/rateLimits/read`, falls back to `/status`
+- Grok Build: checks the subscription billing endpoint for xAI accounts or runs `grok usage --json` for unified CLI sessions
 
 What it does not do:
 
@@ -93,7 +95,7 @@ Prerequisites:
 
 - **Node.js 18+** (usage history needs **Node.js 22.5+** for the built-in `node:sqlite`; on older runtimes history is disabled with a warning)
 - `node-pty` is a native module, so `npm install` needs **Python 3.8+** and **C/C++ build tools**. See [Installation Notes](#installation-notes) if the build fails.
-- At least one supported CLI installed and authenticated on your `PATH` (`claude`, `agy`, or `codex`).
+- At least one supported CLI installed and authenticated on your `PATH` (`claude`, `agy`, `codex`, or `grok`).
 
 Other useful scripts:
 
@@ -173,6 +175,7 @@ agent-tank --refresh-cooldown 60
 | Claude | PTY `/usage` or Anthropic OAuth API | Current session, weekly all-models, weekly Fable allowance (Max accounts only) |
 | Antigravity | PTY `/usage` | Per-model quota availability and reset windows when reported |
 | Codex | JSON-RPC preferred, PTY fallback | 5-hour limits, weekly limits, model/account info |
+| Grok Build | Subscription billing API or local CLI | Weekly or monthly usage, reset time and pace when available |
 
 ## Basic Usage
 
@@ -384,6 +387,29 @@ The `id` (or CLI alias after `:`) is the key returned by `/status` and is used
 by account-specific status, history, and refresh endpoints. IDs may contain
 letters, numbers, dots, underscores, and hyphens. If both `id` and `alias` are
 set in JSON, `id` is the API key and `alias` is the dashboard label.
+
+## Grok Build
+
+Use `agent-tank --agent grok --once --json` for the default `~/.grok` login, or
+`--agent grok:work=/srv/accounts/grok-work` for a directory containing `auth.json`.
+Each refresh reads the selected account again. An active xAI login takes precedence.
+For a unified `cursor::session` login, install a Grok CLI that supports
+`grok usage --json --leader-socket`. The command runs in a temporary home with
+only that session, not a shared CLI process or an API key. Grok's background
+service (about 390 MB) is unpacked once into `~/.agent-tank/grok-runtime` and
+reused by every check, so allow that much free disk for the first check.
+On POSIX, stale-home cleanup is limited to private homes recorded by Agent Tank
+in its marked scratch directory. It does not touch older loose temporary
+directories. During scratch initialization, or on systems without POSIX owner
+checks, an isolated one-off home is cleaned up only by the invocation that
+created it.
+
+Grok owns login and token renewal. Agent Tank reads the current credentials
+on each quota check, never edits the source file, and never forwards refresh
+tokens to the usage subprocess. If no active login remains or billing
+rejects the selected account, the monitor keeps the previous reading with an
+error. A rejected request is never retried with another account. Once Grok
+rotates the credentials, the next check picks them up without a restart. If necessary, run `grok login` for that account.
 
 ## Antigravity
 
@@ -714,6 +740,7 @@ In activity mode, Agent Tank watches common local directories:
 - Claude: `~/.config/claude/projects/`, `~/.claude/`
 - Codex: `~/.codex/sessions/`, `~/.codex/`
 - Antigravity: `~/.gemini/antigravity-cli/`
+- Grok Build: `~/.grok/` or the configured account directory
 
 If no suitable directories are found, it falls back to interval mode.
 
@@ -749,10 +776,10 @@ to the `usage_metrics` table:
 | Column | Description |
 |---|---|
 | `agent_id` | Configured account id (e.g. `claude`, `work`) |
-| `provider` | Provider key (`claude`, `agy`, `codex`) |
+| `provider` | Provider key (`claude`, `agy`, `codex`, `grok`) |
 | `metric_key` | Stable series id, e.g. `session`, `weeklyAll`, `fiveHour`, `model:Gemini · Weekly Limit`, `GPT-5.3-Codex-Spark:fiveHour`; Codex also records `contextUsedPercent` (context window utilisation) and `credits` (credit balance) |
 | `metric_label` | Human-readable label (may change without forking the series) |
-| `model`, `cycle` | Model (group) the limit applies to, and `session` / `five_hour` / `weekly` |
+| `model`, `cycle` | Model (group) the limit applies to, and `session` / `five_hour` / `weekly` / `monthly` |
 | `percent_used` | Always percent **used**, including for Antigravity |
 | `value`, `unit` | Non-percentage metrics such as the Codex credit balance (`unit: credits`); `unit` is `percent` for percentage rows |
 | `recorded_at`, `recorded_at_ms` | Capture time as ISO 8601 and epoch milliseconds |
@@ -873,6 +900,7 @@ You need at least one supported CLI installed and authenticated.
 - Antigravity CLI as `agy`
   - `/usage` command support required
 - OpenAI Codex as `codex`
+- Grok Build as `grok` (use `--agent grok`; [unified logins](#grok-build) need the JSON quota command)
 
 Useful checks:
 
@@ -880,6 +908,7 @@ Useful checks:
 claude --version
 agy --version
 codex --version
+grok --version
 ```
 
 ## Programmatic Usage

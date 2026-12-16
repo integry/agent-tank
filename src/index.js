@@ -5,6 +5,7 @@ const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const { ClaudeAgent } = require('./agents/claude.js');
 const { AgyAgent } = require('./agents/agy.js');
+const { GrokAgent } = require('./agents/grok.js');
 const { CodexAgent } = require('./agents/codex.js');
 const { OpenCodeAgent } = require('./agents/opencode.js');
 const { discoverAgents } = require('./discovery.js');
@@ -252,6 +253,7 @@ class AgentTank {
           logger.info('  - Claude Code 2.0+ (for /usage command support)');
           logger.info('  - Antigravity CLI as agy (for /usage command support)');
           logger.info('  - Codex CLI');
+          logger.info('  - Grok Build CLI');
           logger.info('\nInstall/update with:');
           logger.info('  npm install -g @anthropic-ai/claude-code@latest');
           logger.info('  Install Antigravity CLI from https://antigravity.google/docs/cli-getting-started');
@@ -354,6 +356,9 @@ class AgentTank {
       case 'agy':
         agent = new AgyAgent({ configPath: spec.configPath });
         break;
+      case 'grok':
+        agent = new GrokAgent({ configPath: spec.configPath });
+        break;
       case 'codex':
         agent = new CodexAgent({ configPath: spec.configPath });
         break;
@@ -368,7 +373,7 @@ class AgentTank {
     agent.provider = spec.provider;
     agent.id = spec.id;
     agent.alias = spec.alias;
-    agent.configPath = spec.configPath;
+    agent.configPath = spec.configPath ?? agent.configPath;
     return agent;
   }
 

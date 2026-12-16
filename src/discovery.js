@@ -51,6 +51,11 @@ async function discoverAgents() {
     found.push('opencode');
   }
 
+  if (commandExists('grok')) {
+    logger.success('✅ Grok Build CLI detected');
+    found.push('grok');
+  }
+
   return found;
 }
 
