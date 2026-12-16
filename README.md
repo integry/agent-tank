@@ -395,7 +395,9 @@ Use `agent-tank --agent grok --once --json` for the default `~/.grok` login, or
 Each refresh reads the selected account again. An active xAI login takes precedence.
 For a unified `cursor::session` login, install a Grok CLI that supports
 `grok usage --json --leader-socket`. The command runs in a temporary home with
-only that session, not a shared CLI process or an API key.
+only that session, not a shared CLI process or an API key. Grok's background
+service (about 390 MB) is unpacked once into `~/.agent-tank/grok-runtime` and
+reused by every check, so allow that much free disk for the first check.
 
 Grok owns login and token renewal. Agent Tank reads the current credentials
 on each quota check, never edits the source file, and never forwards refresh

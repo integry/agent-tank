@@ -115,6 +115,9 @@ function disposeUsage(jobs, job) {
 
 // Unified logins have no xAI user id. Let the CLI read only the selected
 // session, never another account's running leader, API key or home directory.
+// The runtime folder is the exception: it holds only Grok's unpacked
+// background service (~390 MB, keyed by Grok version), so every check
+// reuses one persistent copy instead of unpacking it into each temporary home.
 async function unifiedUsage(session, agent) {
   const jobs = agent._usageJobs;
   const job = {};
@@ -123,9 +126,9 @@ async function unifiedUsage(session, agent) {
     job.home = home;
     jobs.add(job);
     const config = path.join(home, '.grok');
-    const runtime = path.join(home, 'runtime');
+    const runtime = agent.runtimeDir;
     mkdirSync(config, { mode: 0o700 });
-    mkdirSync(runtime, { mode: 0o700 });
+    mkdirSync(runtime, { recursive: true, mode: 0o700 });
     writeFileSync(path.join(config, 'auth.json'), JSON.stringify({ [UNIFIED_SCOPE]: session }), { mode: 0o600 });
     const args = ['usage', '--json', '--leader-socket', path.join(home, 'leader.sock')];
     const resultPromise = agent.execFile('grok', args, {
@@ -155,6 +158,7 @@ class GrokAgent extends BaseAgent {
     super('grok', 'grok');
     this.configPath = options.configPath || path.join(os.homedir(), '.grok');
     this.authPath = path.join(this.configPath, 'auth.json');
+    this.runtimeDir = options.runtimeDir || path.join(os.homedir(), '.agent-tank', 'grok-runtime');
     this.execFile = options.execFile || promisify(execFile);
     this._usageJobs = new Set();
   }

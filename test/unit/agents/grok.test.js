@@ -17,6 +17,7 @@ const entry = { key: 'private-access', refresh_token: 'private-refresh', user_id
 const end = new Date(Date.now() + 86400000).toISOString();
 let agent;
 let request;
+let runtimeDir;
 
 function writeAuth(auth) {
   return fs.writeFile(agent.authPath, JSON.stringify(auth));
@@ -27,7 +28,8 @@ function respond(config) {
 }
 
 beforeEach(async () => {
-  agent = new GrokAgent({ configPath: await fs.mkdtemp(path.join(os.tmpdir(), 'grok-test-')) });
+  runtimeDir = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'grok-runtime-test-')), 'runtime');
+  agent = new GrokAgent({ configPath: await fs.mkdtemp(path.join(os.tmpdir(), 'grok-test-')), runtimeDir });
   request = jest.spyOn(global, 'fetch');
   await writeAuth({ [other]: { ...entry, key: 'alternate' }, [scope]: entry });
 });
@@ -35,6 +37,7 @@ beforeEach(async () => {
 afterEach(async () => {
   jest.restoreAllMocks();
   await fs.rm(agent.configPath, { recursive: true, force: true });
+  await fs.rm(path.dirname(runtimeDir), { recursive: true, force: true });
 });
 
 test.each([
@@ -186,7 +189,7 @@ test.each([
     await fs.writeFile(target, '{}');
     return { stdout: JSON.stringify({ status: 'ok', period, plan: 'Ultra', usedPercent: 12.75, resetsAt: end }) };
   });
-  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, execFile });
   await reader.refresh();
   expect(reader.error).toBeNull();
   expect(request).not.toHaveBeenCalled();
@@ -194,7 +197,7 @@ test.each([
   const { command, args, options } = captured;
   expect(command).toBe('grok');
   expect(args).toEqual(['usage', '--json', '--leader-socket', path.join(options.env.HOME, 'leader.sock')]);
-  expect(options.env.GROK_AGENT_HOST_RUNTIME_DIR).toBe(path.join(options.env.HOME, 'runtime'));
+  expect(options.env.GROK_AGENT_HOST_RUNTIME_DIR).toBe(runtimeDir);
   expect(options.env.XAI_API_KEY).toBeUndefined();
   expect(JSON.stringify(options)).not.toContain(unified.key);
   expect(captured.auth).toEqual({ 'cursor::session': stagedUnified });
@@ -210,7 +213,7 @@ test('never switches accounts after a billing rejection or uses an expired scope
   await writeAuth({ [scope]: expired, [other]: { ...entry, key: 'current' }, 'cursor::session': unified });
   request.mockResolvedValue({ ok: false, status: 401 });
   const execFile = jest.fn();
-  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, execFile });
   await reader.refresh();
   expect(request).toHaveBeenCalledTimes(1);
   expect(request.mock.calls[0][1].headers.Authorization).toBe('Bearer current');
@@ -225,7 +228,7 @@ test('a CLI failure keeps the last capture, cleans up and cannot echo private ou
     .mockRejectedValueOnce(new Error(unified.key))
     .mockResolvedValueOnce({ stdout: unified.key })
     .mockResolvedValueOnce({ stdout: JSON.stringify({ status: 'ok', period: 'monthly', usedPercent: null }) });
-  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, execFile });
   await reader.refresh();
   expect(reader.usage.weekly.percentUsed).toBe(0);
   const first = reader.usage;
@@ -239,10 +242,37 @@ test('a CLI failure keeps the last capture, cleans up and cannot echo private ou
   expect(request).not.toHaveBeenCalled();
 });
 
+test('every unified check reuses one persistent runtime outside the disposable home', async () => {
+  // Grok unpacks a ~390 MB background service into its runtime folder. A fresh
+  // folder per check repeats that unpack and fails on a nearly full disk.
+  await writeAuth({ 'cursor::session': unified });
+  const homes = [];
+  const execFile = jest.fn(async (_command, _args, options) => {
+    homes.push(options.env.HOME);
+    expect(options.env.GROK_AGENT_HOST_RUNTIME_DIR).toBe(runtimeDir);
+    expect((await fs.stat(runtimeDir)).mode & 0o777).toBe(0o700);
+    await fs.writeFile(path.join(runtimeDir, '.unpacked'), '');
+    return { stdout: JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: 5 }) };
+  });
+  const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, execFile });
+  await reader.refresh();
+  await reader.refresh();
+  expect(reader.error).toBeNull();
+  expect(execFile).toHaveBeenCalledTimes(2);
+  expect(homes[0]).not.toBe(homes[1]);
+  for (const home of homes) await expect(fs.stat(home)).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(fs.stat(path.join(runtimeDir, '.unpacked'))).resolves.toBeTruthy();
+});
+
+test('defaults the shared runtime to the Agent Tank data folder', () => {
+  const reader = new GrokAgent({ configPath: agent.configPath });
+  expect(reader.runtimeDir).toBe(path.join(os.homedir(), '.agent-tank', 'grok-runtime'));
+});
+
 test('a pending credential read cannot start a CLI after stop', async () => {
   await writeAuth({ 'cursor::session': unified });
   const execFile = jest.fn();
-  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, execFile });
   const pending = reader.refresh();
   reader.requestStop();
   await pending;
@@ -281,7 +311,7 @@ test('each unified usage probe gets the current session but not renewal credenti
     staged.push(JSON.parse(await fs.readFile(target, 'utf8')));
     return { stdout: JSON.stringify({ status: 'ok', period: 'weekly', usedPercent: 16 }) };
   });
-  const reader = new GrokAgent({ configPath: agent.configPath, execFile });
+  const reader = new GrokAgent({ configPath: agent.configPath, runtimeDir, execFile });
   for (const key of ['synthetic-old', 'synthetic-new']) {
     const auth = { 'cursor::session': { ...unified, key, refresh_token: 'private-renewal', email: 'private@example.com', extra: 'private' } };
     await writeAuth(auth);
