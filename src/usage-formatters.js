@@ -4,7 +4,7 @@ const { formatPaceWarning } = require('./pace-evaluator');
 // Cycle duration constants in seconds
 const CYCLE_DURATIONS = {
   session: 5 * 60 * 60,        // 5 hours = 18000 seconds
-  sessionAgy: 24 * 60 * 60,    // 24 hours = 86400 seconds
+  sessionAgy: 24 * 60 * 60, // 24 hours = 86400 seconds
   weekly: 7 * 24 * 60 * 60,    // 7 days = 604800 seconds
   fiveHour: 5 * 60 * 60,       // 5 hours = 18000 seconds
   monthly: 30 * 24 * 60 * 60,  // 30 days = 2592000 seconds
@@ -59,7 +59,7 @@ function resetInfoItem(resetsIn, originalValue, cycleType, options = {}) {
   // Calculate elapsed time progress bar
   let timeProgressHtml = '';
   const resetsInSeconds = parseResetsInToSeconds(resetsIn);
-  const cycleDuration = cycleType ? CYCLE_DURATIONS[cycleType] : null;
+  const cycleDuration = options.cycleDurationSeconds ?? CYCLE_DURATIONS[cycleType];
 
   if (resetsInSeconds !== null && cycleDuration) {
     const elapsedSeconds = cycleDuration - resetsInSeconds;
@@ -191,6 +191,21 @@ function formatAgyUsage(usage, agentId = 'agy') {
     }
   }
   return html;
+}
+
+// Colons cannot occur in configured account IDs or other providers' metric slugs.
+function grokMetricId(agentId, cycle) {
+  return `grok:${agentId}:${cycle}`;
+}
+
+function formatGrokUsage(usage, agentId) {
+  const window = usage.weekly || usage.monthly;
+  if (!window) return '';
+  const { label, cycle, percentUsed, resetsIn, resetsAt, paceEval } = window;
+  return '<div class="model-container">' +
+    usageItem(label, percentUsed, '% used', { agentName: agentId, metricId: grokMetricId(agentId, cycle), resetsIn, isZero: percentUsed === 0 }) +
+    resetInfoItem(resetsIn, resetsAt, cycle, { paceData: paceEval, cycleDurationSeconds: window.cycleDurationSeconds }) +
+    '</div>';
 }
 
 function formatCodexUsage(usage, agentId = 'codex') {
@@ -336,7 +351,8 @@ function formatUsage(agentName, usage, options = {}) {
     claude: formatClaudeUsage,
     agy: formatAgyUsage,
     codex: formatCodexUsage,
-    opencode: formatOpenCodeUsage,
+    grok: formatGrokUsage,
+    opencode: formatOpenCodeUsage
   };
   const formatter = formatters[agentName];
   const html = formatter ? formatter(usage, options.agentId || agentName) : '';
@@ -347,6 +363,10 @@ function formatUsage(agentName, usage, options = {}) {
 module.exports = {
   formatUsage,
   formatClaudeUsage,
+  grokMetricId,
+  formatGrokUsage,
+  getColorClass,
+  getStatusDotClass,
   formatAgyUsage,
   formatCodexUsage,
   formatOpenCodeUsage,

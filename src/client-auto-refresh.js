@@ -2,8 +2,9 @@
 // This module exports a string containing the XHR-based auto-refresh code
 
 const { colorHelpers, timeHelpers, metricExtractors } = require('./client-auto-refresh-helpers');
-const { renderUsageExtras } = require('./usage-formatters');
-const { formatEtaString, formatPaceWarning } = require('./pace-evaluator');
+const { formatPaceWarning, formatEtaString } = require('./pace-evaluator');
+const { trackIcon } = require('./icons');
+const { getColorClass, getStatusDotClass, usageItem, grokMetricId, formatGrokUsage, resetInfoItem, renderUsageExtras } = require('./usage-formatters');
 
 const autoRefreshScript = `
     // ===== Auto-Refresh System (XHR-based) =====
@@ -14,9 +15,16 @@ ${timeHelpers}
 ${metricExtractors}
 
     // Shared with the server-side card renderer (src/usage-formatters.js)
-    ${renderUsageExtras.toString()}
     ${formatEtaString.toString()}
     ${formatPaceWarning.toString()}
+    const trackIcon = ${JSON.stringify(trackIcon)};
+    ${getColorClass.toString()}
+    ${getStatusDotClass.toString()}
+    ${usageItem.toString()}
+    ${grokMetricId.toString()}
+    ${formatGrokUsage.toString()}
+    ${resetInfoItem.toString()}
+    ${renderUsageExtras.toString()}
 
     // Redraw a card's context-window and credits rows
     function updateUsageExtras(agentId, contextWindow, credits) {
@@ -103,6 +111,10 @@ ${metricExtractors}
       const modelContainer = usageItem ? usageItem.closest('.model-container') : null;
       if (modelContainer) {
         const resetWrapper = modelContainer.querySelector('.reset-info-wrapper');
+        if (resetWrapper && metric.resetOptions) {
+          resetWrapper.outerHTML = resetInfoItem(resetsIn, metric.resetsAt, cycle, metric.resetOptions);
+          return;
+        }
         if (resetWrapper) {
           if (!resetsIn) {
             // Hide reset info only when the backend provides no reset time
@@ -147,8 +159,11 @@ ${metricExtractors}
     }
 
     // Main function to fetch /status and update DOM
+    let refreshSequence = 0;
+    let appliedRefresh = 0;
     async function performAutoRefresh() {
       try {
+        const sequence = ++refreshSequence;
         const response = await fetch('/status');
         if (!response.ok) {
           console.error('[Auto-refresh] Failed to fetch /status:', response.status);
@@ -156,6 +171,9 @@ ${metricExtractors}
         }
 
         const status = await response.json();
+        // A slower poll must not restore an obsolete cycle and clear its successor's pin.
+        if (sequence < appliedRefresh) return;
+        appliedRefresh = sequence;
         const allMetrics = [];
 
         // /status returns the canonical { providers: [...] } shape; the page
@@ -167,11 +185,23 @@ ${metricExtractors}
           if (!agentData.usage) continue;
 
           const provider = agentData.provider || agentData.name || agentName;
+          const agentCard = Array.from(document.querySelectorAll('.agent-card'))
+            .find(card => card.dataset.agentId === agentName);
           let metrics = [];
           if (provider === 'claude') {
             metrics = extractClaudeMetrics(agentData.usage, agentName);
           } else if (provider === 'agy') {
             metrics = extractAgyMetrics(agentData.usage, agentName);
+          } else if (provider === 'grok') {
+            metrics = extractGrokMetrics(agentData.usage, agentName);
+            const usage = agentCard?.querySelector('.usage');
+            const previousId = usage?.querySelector('.trackable')?.dataset.metricId;
+            if (usage && metrics.length && metrics[0].metricId !== previousId) {
+              usage.innerHTML = formatGrokUsage(agentData.usage, agentName);
+              if (pinnedMetric && pinnedMetric.metricId === previousId) {
+                clearPinning();
+              }
+            }
           } else if (provider === 'codex') {
             metrics = extractCodexMetrics(agentData.usage, agentName);
           } else if (provider === 'opencode') {
@@ -185,8 +215,6 @@ ${metricExtractors}
           }
 
           // Update agent card error state
-          const agentCard = Array.from(document.querySelectorAll('.agent-card'))
-            .find(card => card.dataset.agentId === agentName);
           if (agentCard) {
             if (agentData.error) {
               agentCard.classList.add('error');

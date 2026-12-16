@@ -45,6 +45,11 @@ async function discoverAgents() {
     found.push('codex');
   }
 
+  if (commandExists('grok')) {
+    logger.success('✅ Grok Build CLI detected');
+    found.push('grok');
+  }
+
   // Check for OpenCode Go subscription key
   if (resolveOpenCodeGoKey()) {
     logger.success('✅ OpenCode Go credentials detected');
