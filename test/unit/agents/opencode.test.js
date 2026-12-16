@@ -19,6 +19,30 @@ const { formatUsage } = require('../../../src/usage-formatters');
 const { extractUsageMetrics } = require('../../../src/snapshot-metrics');
 const { normalizeAgentSpecs } = require('../../../src/agent-config');
 
+const pkg = require('../../../package.json');
+
+function loadSqlite() {
+  try {
+    return require('node:sqlite');
+  } catch {
+    return null;
+  }
+}
+const sqlite = loadSqlite();
+const itIfSqlite = sqlite ? it : it.skip;
+
+/** An OpenCode 2 `opencode.db` holding one OpenCode Go API key. */
+function writeOpenCode2Database(dir, key) {
+  fs.mkdirSync(dir, { recursive: true });
+  const db = new sqlite.DatabaseSync(path.join(dir, 'opencode.db'));
+  db.exec(`CREATE TABLE credential (id text PRIMARY KEY, integration_id text, label text NOT NULL,
+    value text NOT NULL, connector_id text, method_id text, active integer,
+    time_created integer NOT NULL, time_updated integer NOT NULL)`);
+  db.prepare(`INSERT INTO credential VALUES ('cred_1', 'opencode-go', 'API key', ?, NULL, NULL, NULL, ?, ?)`)
+    .run(JSON.stringify({ type: 'key', key }), Date.now(), Date.now());
+  db.close();
+}
+
 let tmpDir;
 
 beforeEach(() => {
@@ -113,6 +137,31 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
         expect(candidateAuthPaths(tmpDir, isolatedEnv)).toEqual([
           path.join(tmpDir, 'auth.json'),
         ]);
+      });
+    });
+
+    describe('OpenCode 2 database', () => {
+      itIfSqlite('reads the default account from opencode.db in the XDG data directory', () => {
+        writeOpenCode2Database(path.join(process.env.XDG_DATA_HOME, 'opencode'), 'v2-default');
+        expect(resolveOpenCodeGoKey()).toBe('v2-default');
+      });
+
+      itIfSqlite('honours OPENCODE_DB for the default account only', () => {
+        const dataDir = path.join(process.env.XDG_DATA_HOME, 'opencode');
+        writeOpenCode2Database(path.join(tmpDir, 'elsewhere'), 'custom-db');
+        fs.mkdirSync(dataDir, { recursive: true });
+        const env = { XDG_DATA_HOME: process.env.XDG_DATA_HOME, OPENCODE_DB: path.join(tmpDir, 'elsewhere', 'opencode.db') };
+        expect(resolveOpenCodeGoKey({ env })).toBe('custom-db');
+        expect(resolveOpenCodeGoKey({ configPath: dataDir, env })).toBeNull();
+      });
+
+      itIfSqlite('reads a named account from opencode.db in its directory or sibling data directory', () => {
+        writeOpenCode2Database(path.join(tmpDir, 'work'), 'v2-work');
+        expect(resolveOpenCodeGoKey({ configPath: path.join(tmpDir, 'work'), env: {} })).toBe('v2-work');
+        const home = path.join(tmpDir, 'personal');
+        fs.mkdirSync(path.join(home, '.config', 'opencode'), { recursive: true });
+        writeOpenCode2Database(path.join(home, '.local', 'share', 'opencode'), 'v2-personal');
+        expect(resolveOpenCodeGoKey({ configPath: path.join(home, '.config', 'opencode'), env: {} })).toBe('v2-personal');
       });
     });
 
@@ -235,6 +284,63 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       expect(agent.auth).toMatchObject({ state: 'unauthenticated' });
       expect(agent.error).toContain('HTTP 401');
       expect(agent.error).not.toContain(secretKey);
+    });
+
+    it('reports a workspace without an OpenCode Go subscription, not a login failure', async () => {
+      fs.writeFileSync(path.join(tmpDir, 'auth.json'), JSON.stringify({ 'opencode-go': { type: 'api', key: 'zen-key' } }));
+      const entitlement = {
+        statusCode: 403,
+        body: JSON.stringify({
+          type: 'error',
+          error: { type: 'EntitlementError', message: "This workspace doesn't have OpenCode Go. Subscribe at https://opencode.ai/console/wrk_secret/go" },
+          metadata: { workspace: 'wrk_secret', reason: 'none' },
+        }),
+      };
+      const httpGet = jest.fn()
+        .mockResolvedValueOnce(entitlement)
+        .mockResolvedValueOnce({ statusCode: 200, body: '{"usage":{"weekly":{"percent":7}}}' })
+        .mockResolvedValueOnce(entitlement);
+      const agent = new OpenCodeAgent({ configPath: tmpDir, httpGet });
+
+      await agent.refresh();
+      expect(agent.error).toBe('No OpenCode Go subscription in this OpenCode workspace');
+      expect(agent.auth).toBeNull();
+      expect(agent.error).not.toContain('zen-key');
+      expect(normalizeAgentStatus({ ...agent.getStatus(), provider: 'opencode', id: 'opencode' }).plan).toBeNull();
+
+      await agent.refresh();
+      await agent.refresh();
+      expect(agent.error).toBe('No OpenCode Go subscription in this OpenCode workspace — using cached data');
+      expect(agent.usage.weekly.percentUsed).toBe(7);
+    });
+
+    it('still treats any other HTTP 403 as a rejected login', async () => {
+      fs.writeFileSync(path.join(tmpDir, 'auth.json'), JSON.stringify({ 'opencode-go': { type: 'api', key: 'k' } }));
+      const agent = new OpenCodeAgent({
+        configPath: tmpDir,
+        httpGet: async () => ({ statusCode: 403, body: '<html>Forbidden</html>' }),
+      });
+      await agent.refresh();
+      expect(agent.error).toBe('OpenCode Go authentication failed (HTTP 403)');
+      expect(agent.auth).toMatchObject({ state: 'unauthenticated' });
+    });
+
+    it('tells the user how to log in when the key is missing or rejected', async () => {
+      const missing = new OpenCodeAgent({ configPath: tmpDir, httpGet: jest.fn() });
+      await missing.refresh();
+      expect(missing.auth.action).toBe('Run `opencode auth login` and choose OpenCode Go.');
+
+      fs.writeFileSync(path.join(tmpDir, 'auth.json'), JSON.stringify({ 'opencode-go': { type: 'api', key: 'k' } }));
+      const rejected = new OpenCodeAgent({ configPath: tmpDir, httpGet: async () => ({ statusCode: 401, body: '' }) });
+      await rejected.refresh();
+      expect(rejected.auth.action).toBe('Run `opencode auth login` and choose OpenCode Go.');
+    });
+
+    it('identifies itself with the installed Agent Tank version', async () => {
+      fs.writeFileSync(path.join(tmpDir, 'auth.json'), JSON.stringify({ 'opencode-go': { type: 'api', key: 'k' } }));
+      const httpGet = jest.fn(async () => ({ statusCode: 200, body: '{"usage":{"weekly":{"percent":1}}}' }));
+      await new OpenCodeAgent({ configPath: tmpDir, httpGet }).refresh();
+      expect(httpGet.mock.calls[0][1]['User-Agent']).toBe(`agent-tank/${pkg.version}`);
     });
 
     it('uses each configured key, without falling back when another account is missing', async () => {

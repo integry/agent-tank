@@ -1,13 +1,16 @@
-const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { BaseAgent } = require('./base.js');
 const logger = require('../logger.js');
+const { DEFAULT_DATABASE, newestGoLogin } = require('./opencode-credentials.js');
+const pkg = require('../../package.json');
 
 const OPENCODE_GO_USAGE_URL = 'https://opencode.ai/zen/go/v1/usage';
 const REQUEST_TIMEOUT_MS = 10000;
+const LOGIN_ACTION = 'Run `opencode auth login` and choose OpenCode Go.';
+const NO_SUBSCRIPTION = 'No OpenCode Go subscription in this OpenCode workspace';
 
 function formatResetsIn(resetsAtIso, nowMs = Date.now()) {
   if (!resetsAtIso) return null;
@@ -65,14 +68,6 @@ function defaultHttpGet(url, headers, timeoutMs = REQUEST_TIMEOUT_MS) {
   });
 }
 
-function readOpenCodeGoKeyFromFile(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return null;
-  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  const entry = parsed && typeof parsed === 'object' ? parsed['opencode-go'] : null;
-  const key = entry && typeof entry === 'object' ? entry.key : null;
-  return typeof key === 'string' && key.trim() ? key.trim() : null;
-}
-
 /**
  * Sibling data directory for an XDG-style config directory: a configPath of
  * `<home>/.config/opencode` keeps its credentials in
@@ -93,35 +88,47 @@ function siblingDataDir(configPath) {
   return path.join(path.dirname(configHome), '.local', 'share', 'opencode');
 }
 
-function candidateAuthPaths(configPath, env = process.env) {
-  const paths = [];
-  if (configPath) {
-    paths.push(path.join(configPath, 'auth.json'));
-    const dataDir = siblingDataDir(configPath);
-    if (dataDir) paths.push(path.join(dataDir, 'auth.json'));
-    return paths;
-  }
+/**
+ * Directories that may hold an account's OpenCode login: `auth.json` (OpenCode 1) and/or `opencode.db`
+ * (OpenCode 2). A named account uses only its own directory and its XDG sibling data directory.
+ */
+function candidateDataDirs(configPath, env = process.env) {
+  if (configPath) return [configPath, siblingDataDir(configPath)].filter(Boolean);
   const xdgData = env.XDG_DATA_HOME && env.XDG_DATA_HOME.trim()
     ? env.XDG_DATA_HOME.trim()
     : path.join(os.homedir(), '.local', 'share');
-  return [path.join(xdgData, 'opencode', 'auth.json')];
+  return [path.join(xdgData, 'opencode')];
 }
 
-function resolveOpenCodeGoKey({ configPath = null, env = process.env } = {}) {
+/** OpenCode 1 `auth.json` locations, in lookup order. */
+function candidateAuthPaths(configPath, env = process.env) {
+  return candidateDataDirs(configPath, env).map(dir => path.join(dir, 'auth.json'));
+}
+
+function resolveOpenCodeGoKey({ configPath = null, env = process.env, loadSqlite } = {}) {
   // A named account must never silently use the default account's quota.
   const envKey = configPath ? null : env.OPENCODE_GO_API_KEY;
   if (typeof envKey === 'string' && envKey.trim()) {
     return envKey.trim();
   }
-  for (const authPath of candidateAuthPaths(configPath, env)) {
-    try {
-      const key = readOpenCodeGoKeyFromFile(authPath);
-      if (key) return key;
-    } catch {
-      // Ignore unreadable or malformed auth files and continue fallback chain.
-    }
+  // OPENCODE_DB moves the default OpenCode 2 database; a named account keeps its own.
+  const databaseName = !configPath && env.OPENCODE_DB && env.OPENCODE_DB.trim()
+    ? env.OPENCODE_DB.trim()
+    : DEFAULT_DATABASE;
+  for (const dataDir of candidateDataDirs(configPath, env)) {
+    const login = newestGoLogin(dataDir, { databaseName, loadSqlite });
+    if (login) return login.key;
   }
   return null;
+}
+
+/** True when a 403 body says the workspace has no OpenCode Go subscription. */
+function isMissingSubscription(body) {
+  try {
+    return JSON.parse(body)?.error?.type === 'EntitlementError';
+  } catch {
+    return false;
+  }
 }
 
 function normalizeWindowEntry(entry, label, nowMs = Date.now()) {
@@ -203,9 +210,9 @@ class OpenCodeAgent extends BaseAgent {
       const apiKey = resolveOpenCodeGoKey({ configPath: this.configPath });
       if (!apiKey) {
         const msg = this.configPath
-          ? 'OpenCode Go API key not found in the selected account’s auth.json'
-          : 'OpenCode Go API key not found in auth.json or OPENCODE_GO_API_KEY';
-        this.auth = { state: 'unauthenticated', message: msg };
+          ? 'OpenCode Go API key not found in the selected account’s OpenCode login'
+          : 'OpenCode Go API key not found in the OpenCode login or OPENCODE_GO_API_KEY';
+        this.auth = { state: 'unauthenticated', message: msg, action: LOGIN_ACTION };
         this.error = this.usage ? `${msg} — using cached data` : msg;
         this.lastUpdated = new Date().toISOString();
         return;
@@ -214,12 +221,19 @@ class OpenCodeAgent extends BaseAgent {
       const response = await this.httpGet(this.usageUrl, {
         Authorization: `Bearer ${apiKey}`,
         Accept: 'application/json',
-        'User-Agent': 'agent-tank/0.10.0',
+        'User-Agent': `agent-tank/${pkg.version}`,
       }, this.getTimeout());
+
+      if (response.statusCode === 403 && isMissingSubscription(response.body)) {
+        // The key is valid; the workspace simply has no Go plan. Logging in again would not help.
+        this.error = this.usage ? `${NO_SUBSCRIPTION} — using cached data` : NO_SUBSCRIPTION;
+        this.lastUpdated = new Date().toISOString();
+        return;
+      }
 
       if (response.statusCode === 401 || response.statusCode === 403) {
         const msg = `OpenCode Go authentication failed (HTTP ${response.statusCode})`;
-        this.auth = { state: 'unauthenticated', message: msg };
+        this.auth = { state: 'unauthenticated', message: msg, action: LOGIN_ACTION };
         this.error = this.usage ? `${msg} — using cached data` : msg;
         this.lastUpdated = new Date().toISOString();
         return;
@@ -248,6 +262,7 @@ module.exports = {
   OpenCodeAgent,
   OPENCODE_GO_USAGE_URL,
   candidateAuthPaths,
+  candidateDataDirs,
   defaultHttpGet,
   formatResetsIn,
   parseOpenCodeUsagePayload,

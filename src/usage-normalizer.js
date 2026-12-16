@@ -389,8 +389,9 @@ function normalizeOpencodeWindows(usage, context) {
 }
 
 function opencodePlan(agentStatus) {
+  // Only a successful reading proves the account has OpenCode Go.
   const plan = agentStatus.metadata?.plan;
-  return plan ? String(plan).toLowerCase() : 'go';
+  return plan ? String(plan).toLowerCase() : null;
 }
 
 // ---------------------------------------------------------------------------
