@@ -28,8 +28,8 @@ function fakeClassList() {
   };
 }
 
-function fakeCard(agentId) {
-  return { dataset: { agentId }, classList: fakeClassList(), querySelector: () => null };
+function fakeCard(agentId, agentDisplayName) {
+  return { dataset: { agentId, agentDisplayName }, classList: fakeClassList(), querySelector: () => null };
 }
 
 async function fetchFromHandler(handler, url) {
@@ -134,10 +134,11 @@ describe('dashboard auto-refresh polling', () => {
         closest: () => null,
       };
     });
+    const cards = buttons.map(({ dataset }) => fakeCard(dataset.agent, `Grok · ${dataset.agent}`));
     const storage = new Map();
     function openDashboard() {
-      const dashboard = loadDashboard(handler, [], [], {
-        querySelectorAll: selector => selector === '.track-btn' ? buttons : [],
+      const dashboard = loadDashboard(handler, cards, [], {
+        querySelectorAll: selector => selector === '.track-btn' ? buttons : selector === '.agent-card' ? cards : [],
         querySelector: selector => buttons.find(btn => selector === `.track-btn[data-metric-id="${btn.dataset.metricId}"]`),
       });
       dashboard.localStorage = {
@@ -152,17 +153,54 @@ describe('dashboard auto-refresh polling', () => {
 
     const dashboard = openDashboard();
     expect(dashboard.trackedMetric).toMatchObject({ agent: 'personal', percent: 42.9 });
-    expect(dashboard.document.title).toBe('42.9% Personal | Agent Tank');
+    expect(dashboard.document.title).toBe('42.9% Grok · personal | Agent Tank');
 
     dashboard.toggleTracking(buttons[0]);
     expect(JSON.parse(storage.get('pinnedMetric'))).toMatchObject({ agent: 'work', percent: 42.1 });
-    expect(dashboard.document.title).toBe('42.1% Work | Agent Tank');
+    expect(dashboard.document.title).toBe('42.1% Grok · work | Agent Tank');
 
     buttons[0].dataset.percent = '42.3';
     const restored = openDashboard();
     expect(restored.trackedMetric).toMatchObject({ agent: 'work', percent: 42.3 });
-    expect(restored.document.title).toBe('42.3% Work | Agent Tank');
+    expect(restored.document.title).toBe('42.3% Grok · work | Agent Tank');
     expect(restored.generateProgressFavicon).toHaveBeenCalledWith(42.3, buttons[0].dataset.color);
+  });
+
+  it('uses provider branding and aliases for automatic and pinned alerts without changing account IDs', async () => {
+    addClaudeAccount('opencode', 'Research', 95);
+    const openCode = tank.createAgent({ provider: 'opencode', id: 'constructor', alias: 'Work' });
+    openCode.usage = { weekly: { percentUsed: 93 } };
+    tank.agents.set('constructor', openCode);
+    const cards = [fakeCard('opencode', 'Claude · Research'), fakeCard('constructor', 'OpenCode · Work')];
+    const buttons = [
+      { agent: 'opencode', metricId: 'opencode-session', percent: 95, label: 'Current session' },
+      { agent: 'constructor', metricId: 'constructor-weekly', percent: 93, label: 'Weekly' },
+    ].map(dataset => ({ dataset, classList: fakeClassList(), closest: () => null }));
+    const storage = new Map();
+    const Notification = jest.fn();
+    Notification.permission = 'granted';
+    const dashboard = loadDashboard(handler, cards, [], {
+      querySelectorAll: selector => selector === '.track-btn' ? buttons : selector === '.agent-card' ? cards : [],
+      querySelector: selector => buttons.find(btn => selector === `.track-btn[data-metric-id="${btn.dataset.metricId}"]`),
+    });
+    dashboard.localStorage = {
+      getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
+    };
+    Object.assign(dashboard, { window: { Notification }, Notification, generateProgressFavicon: jest.fn() });
+    vm.runInContext(monitorScript, dashboard);
+
+    expect(dashboard.document.title).toBe('95% Claude · Research | Agent Tank');
+    expect(Notification.mock.calls[0][1].body).toBe('Claude · Research Current session is at 95% usage!');
+    dashboard.toggleTracking(buttons[1]);
+    expect(dashboard.document.title).toBe('93% OpenCode · Work | Agent Tank');
+    expect(Notification.mock.calls[1][1].body).toBe('OpenCode · Work Weekly is at 93% usage!');
+
+    openCode.usage.weekly.percentUsed = 97;
+    await dashboard.performAutoRefresh();
+    expect(dashboard.document.title).toBe('97% OpenCode · Work | Agent Tank');
+    expect(JSON.parse(storage.get('pinnedMetric'))).toMatchObject({ agent: 'constructor', metricId: 'constructor-weekly', percent: 97 });
+    expect(Notification).toHaveBeenCalledTimes(2);
+    expect(dashboard.console.error).not.toHaveBeenCalled();
   });
 
   it('refreshes and pins weekly Grok and default-model Codex rows independently', async () => {

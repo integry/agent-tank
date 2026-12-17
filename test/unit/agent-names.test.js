@@ -1,5 +1,4 @@
-const { AGENT_DISPLAY_NAMES, getAgentDisplayName } = require('../../src/agent-names');
-const { monitorScript } = require('../../src/client-monitor');
+const { getAgentDisplayName } = require('../../src/agent-names');
 
 describe('getAgentDisplayName', () => {
   it.each([
@@ -16,13 +15,13 @@ describe('getAgentDisplayName', () => {
     expect(getAgentDisplayName('newtool')).toBe('Newtool');
   });
 
-  it('gives the browser monitor the same names for tab titles and alerts', () => {
-    const run = new Function(`${monitorScript.match(/\/\/ <agent-names>[\s\S]*?\/\/ <\/agent-names>/)[0]}
-      return getAgentDisplayName;`);
-    const browserName = run();
-    for (const provider of [...Object.keys(AGENT_DISPLAY_NAMES), 'claude', 'newtool']) {
-      expect(browserName(provider)).toBe(getAgentDisplayName(provider));
-    }
-    expect(monitorScript).not.toContain("agent === 'agy' ? 'Antigravity'");
+  it.each([
+    ['constructor', 'Constructor'],
+    ['toString', 'ToString'],
+    ['hasOwnProperty', 'HasOwnProperty'],
+    ['__proto__', '__proto__'],
+  ])('does not use an inherited object property as the label for %s', (provider, name) => {
+    expect(getAgentDisplayName(provider)).toBe(name);
   });
+
 });

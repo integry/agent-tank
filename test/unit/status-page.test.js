@@ -37,6 +37,19 @@ describe('statusPage', () => {
     expect(html).not.toContain('Opencode');
   });
 
+  it('uses the escaped card label for tracking without changing a named account ID', () => {
+    const html = statusPage({
+      opencode: { provider: 'claude', alias: 'Research "East"', usage: { session: { percent: 95 } } },
+      constructor: { provider: 'opencode', alias: 'Work', usage: { weekly: { percentUsed: 93 } } },
+    });
+
+    expect(html).toContain('data-agent-id="opencode" data-agent-display-name="Claude · Research &quot;East&quot;"');
+    expect(html).toContain('<span>Claude · Research &quot;East&quot;</span>');
+    expect(html).toContain('data-metric-id="opencode-session"');
+    expect(html).toContain('data-agent-id="constructor" data-agent-display-name="OpenCode · Work"');
+    expect(html).toContain('data-metric-id="constructor-weekly"');
+  });
+
   it('renders Antigravity as the agy display name', () => {
     const html = statusPage({
       agy: {

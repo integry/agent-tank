@@ -78,21 +78,21 @@ function renderAgentCard([name, data], options = {}) {
   const statusClass = data.error ? 'error' : data.isRefreshing ? 'refreshing' : 'ok';
   const icon = agentIcons[provider] || '';
   const providerName = getAgentDisplayName(provider);
-  const displayName = data.alias && data.alias !== provider
+  const displayNameHtml = escapeHtml(data.alias && data.alias !== provider
     ? `${providerName} · ${data.alias}`
-    : providerName;
+    : providerName);
   const statusBadgeHtml = renderPublicStatusBadge(data.publicStatus);
   const footerHtml = renderCardFooter(data);
   const refreshArgument = escapeHtml(JSON.stringify(name));
   const historyHtml = options.historyChart ? renderHistoryChart(name) : '';
 
   return `
-      <div class="agent-card ${statusClass} agent-${escapeHtml(provider)}" data-agent-id="${escapeHtml(name)}">
+      <div class="agent-card ${statusClass} agent-${escapeHtml(provider)}" data-agent-id="${escapeHtml(name)}" data-agent-display-name="${displayNameHtml}">
         <h2 class="agent-heading">
           ${icon}
-          <span>${escapeHtml(displayName)}</span>
+          <span>${displayNameHtml}</span>
           ${statusBadgeHtml}
-          <button class="refresh-icon-btn" onclick="refresh(${refreshArgument}, event)" ${data.isRefreshing ? 'disabled' : ''} title="Refresh ${escapeHtml(displayName)}">
+          <button class="refresh-icon-btn" onclick="refresh(${refreshArgument}, event)" ${data.isRefreshing ? 'disabled' : ''} title="Refresh ${displayNameHtml}">
             ${refreshIcon}
           </button>
         </h2>
