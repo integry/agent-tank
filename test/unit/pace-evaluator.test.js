@@ -298,6 +298,18 @@ describe('PaceEvaluator', () => {
       expect(result).toContain('&#9888;'); // Warning symbol
     });
 
+    it('says the limit is reached instead of a pace once the quota is used up', () => {
+      const result = formatPaceWarning({
+        paceRatio: 1.6, isWarning: true, isBurningFast: true, etaSeconds: 0,
+        warningMessage: 'Using 1.6x faster than sustainable',
+      });
+
+      expect(result).toContain('pace-critical');
+      expect(result).toContain('<span class="pace-text">limit reached</span>');
+      expect(result).toContain('title="Limit reached"');
+      expect(result).not.toMatch(/x pace|runs out in/i);
+    });
+
     it('adds critical class for 2x or higher pace', () => {
       const paceData = {
         paceRatio: 2.5,

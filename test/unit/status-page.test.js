@@ -25,6 +25,24 @@ describe('statusPage', () => {
     expect(html).not.toContain('Failed to sign in');
   });
 
+  describe('public status badge', () => {
+    const card = publicStatus => statusPage({
+      claude: { usage: null, metadata: null, lastUpdated: null, error: null, auth: null, isRefreshing: false, publicStatus },
+    });
+
+    it('is hidden when the provider has no status page or it has not been fetched', () => {
+      expect(card({ status: 'unknown', indicator: 'unknown', description: 'No status page configured' })).not.toContain('<span class="status-badge');
+      expect(card(null)).not.toContain('<span class="status-badge');
+      expect(card(null)).not.toMatch(/>Unknown</);
+    });
+
+    it('is shown when the provider reports a status', () => {
+      const html = card({ status: 'operational', indicator: 'none', description: 'All Systems Operational' });
+      expect(html).toContain('<span class="status-badge');
+      expect(html).toContain('title="All Systems Operational"');
+    });
+  });
+
   it('renders OpenCode with its product capitalisation', () => {
     const html = statusPage({
       opencode: {

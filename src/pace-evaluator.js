@@ -198,6 +198,14 @@ function formatPaceWarning(paceData) {
     return '';
   }
 
+  // A pace only matters before the limit. Once it is used up (no time left), say so instead.
+  if (paceData.etaSeconds === 0) {
+    return `<div class="pace-warning pace-critical" title="Limit reached">
+    <span class="pace-icon">&#9888;</span>
+    <span class="pace-text">limit reached</span>
+  </div>`;
+  }
+
   const multiplier = Number.isFinite(paceData.paceRatio) ? paceData.paceRatio.toFixed(1) : null;
   // Add critical class for 2x or higher pace
   const criticalClass = multiplier && paceData.paceRatio >= 2 ? ' pace-critical' : '';
