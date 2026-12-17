@@ -6,6 +6,7 @@ const path = require('node:path');
 const { BaseAgent } = require('./base.js');
 const logger = require('../logger.js');
 const { DEFAULT_DATABASE, selectGoLogin } = require('./opencode-credentials.js');
+const { roundQuotaPercentUsed } = require('../usage-formatters.js');
 const pkg = require('../../package.json');
 
 const OPENCODE_GO_USAGE_URL = 'https://opencode.ai/zen/go/v1/usage';
@@ -142,7 +143,7 @@ function normalizeWindowEntry(entry, label, nowMs = Date.now()) {
   if (!entry || typeof entry !== 'object') return null;
   const rawPercent = entry.percent;
   if (typeof rawPercent !== 'number' || !Number.isFinite(rawPercent)) return null;
-  const percentUsed = Math.round(Math.min(100, Math.max(0, rawPercent)) * 100) / 100;
+  const percentUsed = roundQuotaPercentUsed(rawPercent);
   const percentLeft = Math.round((100 - percentUsed) * 100) / 100;
   const resetMs = typeof entry.resetsAt === 'string' ? Date.parse(entry.resetsAt) : NaN;
   const resetsAt = Number.isFinite(resetMs) ? new Date(resetMs).toISOString() : null;

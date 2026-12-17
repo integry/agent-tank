@@ -49,6 +49,12 @@ function getStatusDotClass(value) {
   return 'status-red';
 }
 
+// Keep two decimal places without turning an almost-full quota into a full one.
+function roundQuotaPercentUsed(percent) {
+  const max = percent >= 100 ? 100 : 99.99;
+  return Math.min(max, Math.round(Math.max(0, percent) * 100) / 100);
+}
+
 function resetInfoItem(resetsIn, originalValue, cycleType, options = {}) {
   const { paceData = null } = options;
   // Always render the wrapper so XHR updates can show/hide it dynamically.
@@ -270,7 +276,8 @@ function formatOpenCodeUsage(usage, agentId = 'opencode') {
     const percent = data.percentUsed ?? 0;
     const isZero = percent === 0;
     const resetsIn = data.resetsIn || '';
-    const paceData = Number.isFinite(data.paceEval?.paceRatio) ? data.paceEval : data.pace || null;
+    const paceData = data.paceEval?.isExhausted || Number.isFinite(data.paceEval?.paceRatio)
+      ? data.paceEval : data.pace || null;
 
     html += '<div class="model-container">';
     html += usageItem(label, percent, '% used', { isZero, agentName: agentId, resetsIn, metricId: `${agentId}-${slug}` });
@@ -375,6 +382,7 @@ module.exports = {
   renderUsageExtras,
   usageItem,
   resetInfoItem,
+  roundQuotaPercentUsed,
   parseResetsInToSeconds,
   CYCLE_DURATIONS
 };

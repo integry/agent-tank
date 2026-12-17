@@ -214,6 +214,14 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       });
     });
 
+    it('does not round almost exhausted usage to 100%', () => {
+      const { fiveHour, weekly } = parseOpenCodeUsagePayload({
+        usage: { rolling: { percent: 99.999 }, weekly: { percent: 100 } },
+      });
+      expect(fiveHour).toMatchObject({ percentUsed: 99.99, percentLeft: 0.01 });
+      expect(weekly).toMatchObject({ percentUsed: 100, percentLeft: 0 });
+    });
+
     it('discards invalid reset timestamps', () => {
       const { weekly } = parseOpenCodeUsagePayload({ usage: { weekly: { percent: 5, resetsAt: 'bad-date' } } });
       expect(weekly).toMatchObject({ resetsAt: null, resetsIn: null, resetsInSeconds: null });

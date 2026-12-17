@@ -127,10 +127,11 @@ ${metricExtractors}
             const resetValue = resetWrapper.querySelector('.usage-value');
             if (resetValue) {
               resetValue.textContent = resetsIn;
-              if (Number.isFinite(metric.paceEval?.paceRatio) && metric.paceEval.isBurningFast) {
-                const { paceRatio, etaSeconds } = metric.paceEval;
+              const pace = metric.paceEval;
+              if (pace?.isExhausted || (Number.isFinite(pace?.paceRatio) && pace.isBurningFast)) {
+                const { paceRatio, etaSeconds, isBurningFast, isExhausted } = pace;
                 resetValue.insertAdjacentHTML('beforeend', formatPaceWarning({
-                  paceRatio, isBurningFast: true, etaSeconds: Number.isFinite(etaSeconds) ? etaSeconds : null
+                  paceRatio, isBurningFast, isExhausted, etaSeconds: Number.isFinite(etaSeconds) ? etaSeconds : null
                 }));
               }
             }
