@@ -171,6 +171,11 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       });
     });
 
+    it('does not apply the default in-memory database override to a named account', () => {
+      fs.writeFileSync(path.join(tmpDir, 'auth.json'), JSON.stringify({ 'opencode-go': { key: 'named-legacy' } }));
+      expect(resolveOpenCodeGoKey({ configPath: tmpDir, env: { OPENCODE_DB: ':memory:' } })).toBe('named-legacy');
+    });
+
     it('returns null when no opencode-go key is present', () => {
       fs.writeFileSync(path.join(tmpDir, 'auth.json'), JSON.stringify({ opencode: { type: 'api', key: 'free-only' } }));
       expect(resolveOpenCodeGoKey({ configPath: tmpDir, env: { XDG_DATA_HOME: tmpDir } })).toBeNull();
@@ -353,6 +358,20 @@ describe('OpenCodeAgent (OpenCode Go)', () => {
       expect(agent.getStatus()).toMatchObject({ usage: null, usageUpdatedAt: null, metadata: null });
       expect(agent.error).not.toContain('using cached data');
       expect(httpGet).toHaveBeenCalledTimes(4);
+    });
+
+    itIfSqlite('clears cached quotas and does not send an alternate key when the local database cannot be read', async () => {
+      writeOpenCode2Database(tmpDir, 'current-db-fixture');
+      fs.writeFileSync(path.join(tmpDir, 'auth.json'), JSON.stringify({ 'opencode-go': { key: 'old-json-fixture' } }));
+      const httpGet = jest.fn().mockResolvedValue({ statusCode: 200, body: '{"usage":{"weekly":{"percent":7}}}' });
+      const agent = new OpenCodeAgent({ configPath: tmpDir, httpGet });
+      await agent.refresh();
+      expect(agent.usage.weekly.percentUsed).toBe(7);
+      fs.writeFileSync(path.join(tmpDir, 'opencode.db'), 'unreadable database fixture');
+      await agent.refresh();
+      expect(httpGet).toHaveBeenCalledTimes(1);
+      expect(agent.getStatus()).toMatchObject({ usage: null, usageUpdatedAt: null, metadata: null, auth: null });
+      expect(agent.error).toMatch(/Cannot read the OpenCode login database/);
     });
 
     it('still treats any other HTTP 403 as a rejected login', async () => {

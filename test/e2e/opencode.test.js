@@ -18,6 +18,7 @@ function loadSqlite() {
 }
 const sqlite = loadSqlite();
 const itIfSqlite = sqlite ? it : it.skip;
+const itIfNoSqlite = sqlite ? it.skip : it;
 
 let server;
 let requests;
@@ -80,6 +81,131 @@ itIfSqlite('serves usage for an OpenCode 2 login stored only in opencode.db', as
         { type: 'weekly', used_percent: 34, resets_at: resetsAt },
       ],
     }]);
+  } finally {
+    tank.stop();
+  }
+});
+
+function createMigratedDatabase(database) {
+  const db = new sqlite.DatabaseSync(database);
+  db.exec(`PRAGMA journal_mode = WAL;
+    CREATE TABLE migration (id TEXT PRIMARY KEY, time_completed INTEGER NOT NULL);
+    INSERT INTO migration VALUES ('20260805200742_import_legacy_credentials', 1);
+    CREATE TABLE credential (id text PRIMARY KEY, integration_id text, label text NOT NULL,
+      value text NOT NULL, connector_id text, method_id text, active integer,
+      time_created integer NOT NULL, time_updated integer NOT NULL)`);
+  return db;
+}
+
+function putGoCredential(db, id, key, active) {
+  db.prepare(`INSERT INTO credential VALUES (?, 'opencode-go', 'OpenCode Go', ?, NULL, NULL, ?, 1, 1)`)
+    .run(id, JSON.stringify({ type: 'key', key }), active);
+}
+
+itIfSqlite.each([['one data directory', false], ['an active XDG sibling over an inactive direct account', true]])(
+  'honors OpenCode 2 logout for %s without resuming another credential, even after restart',
+  async (_layout, withSibling) => {
+    const accountPath = withSibling ? path.join(configPath, '.config', 'opencode') : configPath;
+    const dataDir = withSibling ? path.join(configPath, '.local', 'share', 'opencode') : configPath;
+    await fs.mkdir(accountPath, { recursive: true });
+    await fs.mkdir(dataDir, { recursive: true });
+    if (withSibling) {
+      const direct = createMigratedDatabase(path.join(accountPath, 'opencode.db'));
+      try {
+        putGoCredential(direct, 'cred_old', 'unused-inactive-fixture', 0);
+      } finally {
+        direct.close();
+      }
+    }
+    const legacy = path.join(accountPath, 'auth.json');
+    const legacyContents = JSON.stringify({ 'opencode-go': { type: 'api', key: 'unused-legacy-fixture' } });
+    await fs.writeFile(legacy, legacyContents);
+    const db = createMigratedDatabase(path.join(dataDir, 'opencode.db'));
+    putGoCredential(db, 'cred_current', 'fixture-v2-current', 1);
+    respond = () => ({ status: 200, body: { usage: { rolling: { percent: 12 } } } });
+    const options = {
+      agents: [{ provider: 'opencode', id: 'go', configPath: accountPath }],
+      skipServer: true, historyEnabled: false, refreshCooldown: 0,
+    };
+    const tank = new AgentTank(options);
+    try {
+      const { body: initial } = await statusOf(tank);
+      expect(requests.map(call => call.authorization)).toEqual(['Bearer fixture-v2-current']);
+      expect(initial.providers[0]).toMatchObject({ status: 'ok', windows: [{ type: 'five_hour', used_percent: 12 }] });
+      // OpenCode 2 logout deletes the database account, not the legacy file.
+      db.prepare('DELETE FROM credential WHERE integration_id = ?').run('opencode-go');
+      await tank.refreshAll();
+      const { body } = await request(createRequestHandler(tank)).get('/status').expect(200);
+      expect(requests.map(call => call.authorization)).toEqual(['Bearer fixture-v2-current']);
+      expect(body.providers[0]).toMatchObject({
+        status: 'error', error: expect.stringMatching(/not found/), windows: [], plan: null,
+        raw: { auth: { state: 'unauthenticated' }, usage: null, usageUpdatedAt: null, metadata: null },
+      });
+      expect(body.providers[0].error).not.toContain('using cached data');
+      expect(await fs.readFile(legacy, 'utf8')).toBe(legacyContents);
+
+      const restarted = new AgentTank(options);
+      try {
+        const { body: restartedStatus } = await statusOf(restarted);
+        expect(restartedStatus.providers[0]).toMatchObject({ status: 'error', raw: { auth: { state: 'unauthenticated' } } });
+        expect(requests).toHaveLength(1);
+        // A new OpenCode 2 login is picked up on the next genuine refresh.
+        putGoCredential(db, 'cred_new', 'fixture-v2-new-login', 1);
+        await restarted.refreshAll();
+        expect(requests.map(call => call.authorization)).toEqual(['Bearer fixture-v2-current', 'Bearer fixture-v2-new-login']);
+      } finally {
+        restarted.stop();
+      }
+    } finally {
+      db.close();
+      tank.stop();
+    }
+  }
+);
+
+itIfNoSqlite('reports unavailable SQLite without making a provider request or prompting for re-login', async () => {
+  await fs.writeFile(path.join(configPath, 'opencode.db'), 'database-only fixture');
+  const tank = new AgentTank({
+    agents: [{ provider: 'opencode', id: 'go', configPath }], skipServer: true, historyEnabled: false,
+  });
+  try {
+    const { body } = await statusOf(tank);
+    expect(body.providers[0]).toMatchObject({
+      status: 'error', error: expect.stringMatching(/22\.13\+.*--experimental-sqlite/), raw: { auth: null },
+    });
+    expect(body.providers[0].error).not.toContain(configPath);
+    expect(requests).toHaveLength(0);
+  } finally {
+    tank.stop();
+  }
+});
+
+it('uses no persisted login when OPENCODE_DB is in-memory, unless a key was explicitly configured', async () => {
+  const dataDir = path.join(configPath, 'opencode');
+  await fs.mkdir(dataDir);
+  await fs.writeFile(path.join(dataDir, 'auth.json'), JSON.stringify({
+    'opencode-go': { type: 'api', key: 'unused-memory-legacy-fixture' },
+  }));
+  jest.replaceProperty(process, 'env', {
+    ...process.env, XDG_DATA_HOME: configPath, OPENCODE_DB: ':memory:', OPENCODE_GO_API_KEY: '',
+  });
+  respond = () => ({ status: 200, body: { usage: { rolling: { percent: 5 } } } });
+  const tank = new AgentTank({
+    agents: ['opencode'], skipServer: true, historyEnabled: false, refreshCooldown: 0,
+  });
+  try {
+    const { body } = await statusOf(tank);
+    expect(requests.map(call => call.authorization)).toEqual([]);
+    expect(body.providers[0]).toMatchObject({
+      status: 'error', error: expect.stringMatching(/in-memory.*persistent.*OPENCODE_GO_API_KEY/), raw: { auth: null },
+    });
+    expect(body.providers[0].error).not.toContain(configPath);
+
+    process.env.OPENCODE_GO_API_KEY = 'explicit-memory-fixture';
+    await tank.refreshAll();
+    expect(requests.map(call => call.authorization)).toEqual(['Bearer explicit-memory-fixture']);
+    const { body: refreshed } = await request(createRequestHandler(tank)).get('/status').expect(200);
+    expect(refreshed.providers[0].status).toBe('ok');
   } finally {
     tank.stop();
   }

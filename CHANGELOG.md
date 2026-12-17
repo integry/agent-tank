@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- OpenCode Go (`opencode`): 5-hour, weekly and monthly usage, reset times and pace from the OpenCode Go usage API. The key is read from OpenCode 1's `auth.json` or OpenCode 2's `opencode.db` (read-only, the active account; needs Node.js 22.5+), whichever login was saved last, or from `OPENCODE_GO_API_KEY` for the default account. A workspace without a Go plan is reported as such instead of as a failed login. Use `--agent opencode` or `--agent opencode:alias=/path/to/opencode-data`
+- OpenCode Go (`opencode`): 5-hour, weekly and monthly usage, reset times and pace from the OpenCode Go usage API. The key comes from OpenCode 1's `auth.json`, the active OpenCode 2 account in `opencode.db` (read-only, requires `node:sqlite`), or `OPENCODE_GO_API_KEY` for the default account. Signing out of OpenCode 2 never reuses a stale OpenCode 1 login. A workspace without a Go plan is reported as such instead of as a failed login. Use `--agent opencode` or `--agent opencode:alias=/path/to/opencode-data`
 - Grok Build (`grok`): weekly or monthly subscription usage, reset time and pace. xAI logins are read from the billing endpoint; unified Grok 2 (`cursor::session`) logins run `grok usage --json` in a temporary home that receives only the selected session's access key, never its refresh token. Grok keeps ownership of login and token renewal: each check rereads `auth.json`, keeps the last reading on failure and picks up rotated credentials without a restart. Use `--agent grok` or `--agent grok:alias=/path/to/grok-home`. Grok's background service is unpacked once into `~/.agent-tank/grok-runtime` (about 390 MB) and reused by every check
 
 ### Fixed

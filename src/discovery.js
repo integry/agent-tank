@@ -1,6 +1,6 @@
 const { execSync } = require('node:child_process');
 const logger = require('./logger.js');
-const { resolveOpenCodeGoKey } = require('./agents/opencode.js');
+const { resolveOpenCodeGoLogin } = require('./agents/opencode.js');
 
 async function discoverAgents() {
   const found = [];
@@ -51,9 +51,12 @@ async function discoverAgents() {
   }
 
   // Check for OpenCode Go subscription key
-  if (resolveOpenCodeGoKey()) {
+  const openCodeLogin = resolveOpenCodeGoLogin();
+  if (openCodeLogin.key) {
     logger.success('✅ OpenCode Go credentials detected');
     found.push('opencode');
+  } else if (openCodeLogin.state === 'unavailable') {
+    logger.warn(openCodeLogin.message);
   }
 
   return found;

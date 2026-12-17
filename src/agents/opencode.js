@@ -106,17 +106,27 @@ function candidateAuthPaths(configPath, env = process.env) {
   return candidateDataDirs(configPath, env).map(dir => path.join(dir, 'auth.json'));
 }
 
-function resolveOpenCodeGoKey({ configPath = null, env = process.env, loadSqlite } = {}) {
+function resolveOpenCodeGoLogin({ configPath = null, env = process.env, loadSqlite } = {}) {
   // A named account must never silently use the default account's quota.
   const envKey = configPath ? null : env.OPENCODE_GO_API_KEY;
   if (typeof envKey === 'string' && envKey.trim()) {
-    return envKey.trim();
+    return { state: 'selected', key: envKey.trim() };
   }
   // OPENCODE_DB moves the default OpenCode 2 database; a named account keeps its own.
   const databaseName = !configPath && env.OPENCODE_DB && env.OPENCODE_DB.trim()
     ? env.OPENCODE_DB.trim()
     : DEFAULT_DATABASE;
-  return selectGoLogin(candidateDataDirs(configPath, env), { databaseName, loadSqlite })?.key ?? null;
+  if (databaseName === ':memory:') {
+    return {
+      state: 'unavailable',
+      message: 'Cannot read a login from OpenCode’s in-memory database. Use a persistent OpenCode login or set OPENCODE_GO_API_KEY.',
+    };
+  }
+  return selectGoLogin(candidateDataDirs(configPath, env), { databaseName, loadSqlite });
+}
+
+function resolveOpenCodeGoKey(options) {
+  return resolveOpenCodeGoLogin(options).key ?? null;
 }
 
 /** True when a 403 body says the workspace has no OpenCode Go subscription. */
@@ -206,7 +216,8 @@ class OpenCodeAgent extends BaseAgent {
     this.auth = null;
 
     try {
-      const apiKey = resolveOpenCodeGoKey({ configPath: this.configPath });
+      const login = resolveOpenCodeGoLogin({ configPath: this.configPath });
+      const apiKey = login.key;
       // Only reuse usage when we can still resolve the credential that produced it.
       const fingerprint = apiKey ? createHash('sha256').update(apiKey).digest('hex') : null;
       if (fingerprint !== this.#credentialFingerprint || !fingerprint) {
@@ -215,6 +226,7 @@ class OpenCodeAgent extends BaseAgent {
         this.metadata = null;
       }
       this.#credentialFingerprint = fingerprint;
+      if (login.state === 'unavailable') throw new Error(login.message);
       if (!apiKey) {
         const msg = this.configPath
           ? 'OpenCode Go API key not found in the selected account’s OpenCode login'
@@ -274,4 +286,5 @@ module.exports = {
   formatResetsIn,
   parseOpenCodeUsagePayload,
   resolveOpenCodeGoKey,
+  resolveOpenCodeGoLogin,
 };
