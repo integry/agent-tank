@@ -42,9 +42,11 @@ function getGlobalLastChecked(agents) {
 }
 
 function renderPublicStatusBadge(publicStatus) {
-  const badgeClass = publicStatus ? getStatusBadgeClass(publicStatus.status) : 'status-badge-grey';
-  const badgeText = publicStatus ? getStatusText(publicStatus.status) : 'Unknown';
-  const badgeTitle = escapeHtml(publicStatus?.description || 'Unable to fetch status');
+  // No status page, not fetched yet, or unreadable: an "Unknown" badge tells the user nothing.
+  if (!publicStatus || !publicStatus.status || publicStatus.status === 'unknown') return '';
+  const badgeClass = getStatusBadgeClass(publicStatus.status);
+  const badgeText = getStatusText(publicStatus.status);
+  const badgeTitle = escapeHtml(publicStatus.description || '');
 
   return `<span class="status-badge ${badgeClass}" title="${badgeTitle}">${badgeText}</span>`;
 }

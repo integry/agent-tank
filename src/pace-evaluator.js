@@ -101,7 +101,8 @@ function calculatePace(options) {
  * @returns {Object|null} Pace evaluation result or null if calculation not possible
  *   - expectedPercent: Expected usage percentage based on linear pace
  *   - isBurningFast: Whether actual usage exceeds expected usage
- *   - etaSeconds: Seconds until 100% usage (only if isBurningFast is true, null otherwise)
+ *   - isExhausted: Whether observed usage has already reached 100%
+ *   - etaSeconds: Seconds until 100% (0 if exhausted, null when no forecast is available)
  *   - paceRatio: Usage rate vs time rate (>1 means out-pacing)
  *   - elapsedPercent: Percentage of time elapsed in the cycle
  *   - deltaPercent: Difference between actual and expected usage (positive = ahead)
@@ -126,13 +127,15 @@ function evaluatePace(options) {
 
   // Calculate elapsed time in the cycle
   const elapsedSeconds = cycleDurationSeconds - resetsInSeconds;
+  const isExhausted = usagePercent >= 100;
 
   // Handle edge case: no time elapsed yet
   if (elapsedSeconds <= 0) {
     return {
       expectedPercent: 0,
       isBurningFast: usagePercent > 0,
-      etaSeconds: usagePercent >= 100 ? 0 : null,
+      isExhausted,
+      etaSeconds: isExhausted ? 0 : null,
       paceRatio: usagePercent > 0 ? Infinity : 0,
       elapsedPercent: 0,
       deltaPercent: usagePercent
@@ -157,7 +160,7 @@ function evaluatePace(options) {
 
   // Calculate ETA to 100% if burning fast
   let etaSeconds = null;
-  if (isBurningFast && usagePercent < 100 && usagePercent > 0) {
+  if (isBurningFast && !isExhausted && usagePercent > 0) {
     // Current burn rate: usagePercent per elapsedSeconds
     const burnRatePerSecond = usagePercent / elapsedSeconds;
 
@@ -165,14 +168,15 @@ function evaluatePace(options) {
     const remainingPercent = 100 - usagePercent;
 
     // Time to reach 100% at current burn rate
-    etaSeconds = Math.round(remainingPercent / burnRatePerSecond);
-  } else if (usagePercent >= 100) {
+    etaSeconds = Math.max(1, Math.round(remainingPercent / burnRatePerSecond));
+  } else if (isExhausted) {
     etaSeconds = 0; // Already at or past 100%
   }
 
   return {
     expectedPercent: Math.round(expectedPercent * 100) / 100,
     isBurningFast,
+    isExhausted,
     etaSeconds,
     paceRatio: paceRatio === Infinity ? Infinity : Math.round(paceRatio * 100) / 100,
     elapsedPercent: Math.round(elapsedPercent * 100) / 100,
@@ -192,9 +196,15 @@ function formatPaceWarning(paceData) {
     return '';
   }
 
-  // Determine if we should show warning based on isWarning or isBurningFast
-  const shouldShowWarning = paceData.isWarning || paceData.isBurningFast;
-  if (!shouldShowWarning) {
+  // Exhaustion is observed usage, independent of how fast it was reached.
+  if (paceData.isExhausted) {
+    return `<div class="pace-warning pace-critical" title="Limit reached">
+    <span class="pace-icon">&#9888;</span>
+    <span class="pace-text">limit reached</span>
+  </div>`;
+  }
+
+  if (!(paceData.isWarning || paceData.isBurningFast)) {
     return '';
   }
 

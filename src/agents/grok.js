@@ -7,6 +7,7 @@ const path = require('node:path');
 const { BaseAgent } = require('./base.js');
 const { createUsageHome, disposeUsageHome } = require('./grok-scratch.js');
 const { parseResetTimestamp } = require('./api-response-parser.js');
+const { roundQuotaPercentUsed } = require('../usage-formatters.js');
 
 const UNIFIED_SCOPE = 'cursor::session';
 const PREFIX = 'https://auth.x.ai::';
@@ -95,7 +96,7 @@ function usageWindow(cycle, percent, reset, start) {
   return {
     ...(cycleDurationSeconds > 0 && { cycleDurationSeconds }),
     cycle, label: cycle === 'weekly' ? 'Weekly' : 'Monthly',
-    percentUsed: Math.round(Math.max(0, Math.min(100, percent)) * 100) / 100,
+    percentUsed: roundQuotaPercentUsed(percent),
     ...parseResetTimestamp(Number.isFinite(resetMs) ? new Date(resetMs).toISOString() : null, new Date()),
   };
 }

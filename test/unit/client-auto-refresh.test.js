@@ -264,6 +264,60 @@ describe('dashboard auto-refresh polling', () => {
     expect(barWidth()).toBeCloseTo(100 * (days - 1) / days);
   });
 
+  it.each([
+    { provider: 'grok', key: 'weekly', cycle: 'weekly', duration: 7 * day },
+  ])('distinguishes pace, exhaustion and reset on the $provider card', async ({ provider, key, cycle, duration }) => {
+    const id = 'quota-account';
+    const agent = tank.createAgent({ provider, id });
+    tank.agents.set(id, agent);
+
+    let insertedHtml = '';
+    const resetValue = {
+      set textContent(_) { insertedHtml = ''; },
+      insertAdjacentHTML: (_position, html) => { insertedHtml += html; },
+    };
+    const resetWrapper = {
+      style: {},
+      querySelector: selector => selector === '.usage-value' ? resetValue : null,
+      set outerHTML(html) { insertedHtml = html; },
+    };
+    const row = {
+      dataset: {}, classList: fakeClassList(), querySelector: () => null,
+      closest: () => ({ querySelector: () => resetWrapper }),
+    };
+    const metricId = provider === 'grok' ? 'grok:quota-account:weekly' : 'quota-account-5h';
+    const dashboard = loadDashboard(handler, [fakeCard(id)], [], {
+      querySelector: selector => selector === `.usage-item[data-metric-id="${metricId}"]` ? row : null,
+    });
+
+    for (const [percentUsed, resetsInSeconds, status] of [
+      [99.9, duration - 50, 'pace'],
+      [100, Math.floor(duration * 0.05), 'exhausted'],
+      [100, duration, 'exhausted'],
+      [0, duration, 'reset'],
+    ]) {
+      agent.usage = { [key]: { percentUsed, cycle, label: 'Test quota', resetsIn: '10m', resetsInSeconds } };
+      attachPaceEvaluation(provider, agent.usage);
+      const html = formatUsage(provider, agent.usage, { agentId: id });
+
+      await dashboard.performAutoRefresh();
+
+      expect(dashboard.console.error).not.toHaveBeenCalled();
+      expect(row.dataset.percent).toBe(percentUsed);
+      for (const output of [html, insertedHtml]) {
+        if (status === 'pace') {
+          expect(output).toContain('runs out in < 1m');
+          expect(output).not.toContain('limit reached');
+        } else if (status === 'exhausted') {
+          expect(output).toContain('limit reached');
+          expect(output).not.toContain('runs out in');
+        } else {
+          expect(output).not.toContain('pace-warning');
+        }
+      }
+    }
+  });
+
   it('refreshes the next account after a serialized start-of-cycle warning', async () => {
     const id = 'grok-work';
     const agent = tank.createAgent({ provider: 'grok', id });

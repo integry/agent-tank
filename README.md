@@ -740,7 +740,7 @@ In activity mode, Agent Tank watches common local directories:
 - Claude: `~/.config/claude/projects/`, `~/.claude/`
 - Codex: `~/.codex/sessions/`, `~/.codex/`
 - Antigravity: `~/.gemini/antigravity-cli/`
-- Grok Build: `~/.grok/` or the configured account directory
+- Grok Build: only an account directory given as `--agent grok:alias=/path/to/grok-home` (the default `~/.grok` login is polled on the interval)
 
 If no suitable directories are found, it falls back to interval mode.
 

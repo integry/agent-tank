@@ -42,6 +42,7 @@ afterEach(async () => {
 
 test.each([
   ['weekly', 'Weekly', 42.5, { creditUsagePercent: 42.5, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end }, used: { val: 0 }, monthlyLimit: { val: 100 } }],
+  ['weekly', 'Weekly', 99.99, { creditUsagePercent: 99.999, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end } }],
   ['monthly', 'Monthly', 100, { creditUsagePercent: 105, currentPeriod: { type: 'USAGE_PERIOD_TYPE_MONTHLY', end } }],
   ['monthly', 'Monthly', 33.33, { used: { val: 1 }, monthlyLimit: { val: 3 }, billingPeriodEnd: end }],
 ])('collects and displays %s usage (%s, %s%%)', async (cycle, label, percentUsed, config) => {
