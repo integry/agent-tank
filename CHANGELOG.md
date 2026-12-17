@@ -25,7 +25,7 @@ Verified with the following agent versions (versions checked on 2026-12-17):
 ### Changed
 
 - Dashboard: Grok cards use the Grok brand mark (LobeHub Icons, MIT; see `THIRD-PARTY-NOTICES.md`) and the same muted card and icon styling as the other providers
-- Dashboard: a quota that is used up shows "limit reached" instead of a pace and "runs out in now". A Grok quota at 99.99% is no longer rounded up to a full one
+- Dashboard: an exhausted Grok quota shows "limit reached" instead of a pace warning or "runs out in now". A Grok quota at 99.99% is no longer rounded up to a full one
 - Dashboard: the provider status badge is hidden when there is nothing to report (no status page, not fetched yet, or unreadable) instead of showing "Unknown"
 
 ### Fixed
