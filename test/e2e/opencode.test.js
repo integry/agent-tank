@@ -226,11 +226,14 @@ it('shows a missing OpenCode Go subscription instead of asking the user to log i
     const { body } = await statusOf(tank);
     expect(body.providers).toMatchObject([{
       id: 'go', status: 'error', plan: null, windows: [],
-      error: 'No OpenCode Go subscription in this OpenCode workspace',
+      error: 'No OpenCode Go subscription in this OpenCode workspace', raw: { auth: null },
     }]);
     const page = await request(createRequestHandler(tank)).get('/').expect(200);
-    expect(page.text).toContain('No OpenCode Go subscription in this OpenCode workspace');
-    expect(page.text).not.toContain('Please log in via the CLI.');
+    // The shared refresh script legitimately carries fallback login copy for other states.
+    const markup = page.text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    expect(markup).toContain('<span class="error-msg">No OpenCode Go subscription in this OpenCode workspace</span>');
+    expect(markup).toContain('<div class="auth-notice" hidden></div>');
+    expect(markup).not.toContain('Please log in via the CLI.');
   } finally {
     tank.stop();
   }

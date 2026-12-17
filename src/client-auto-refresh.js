@@ -1,7 +1,7 @@
 // Client-side JavaScript for auto-refresh system
 // This module exports a string containing the XHR-based auto-refresh code
 
-const { colorHelpers, timeHelpers, metricExtractors } = require('./client-auto-refresh-helpers');
+const { colorHelpers, timeHelpers, cardHelpers, metricExtractors } = require('./client-auto-refresh-helpers');
 const { formatPaceWarning, formatEtaString } = require('./pace-evaluator');
 const { trackIcon } = require('./icons');
 const { getColorClass, getStatusDotClass, usageItem, grokMetricId, formatGrokUsage, formatOpenCodeUsage, OPENCODE_WINDOWS, resetInfoItem, renderUsageExtras } = require('./usage-formatters');
@@ -12,6 +12,7 @@ const autoRefreshScript = `
 
 ${colorHelpers}
 ${timeHelpers}
+${cardHelpers}
 ${metricExtractors}
 
     // Shared with the server-side card renderer (src/usage-formatters.js)
@@ -207,16 +208,7 @@ ${metricExtractors}
           } else if (provider === 'codex') {
             metrics = extractCodexMetrics(agentData.usage, agentName);
           } else if (provider === 'opencode') {
-            const footer = agentCard?.querySelector('.card-footer');
-            const auth = footer?.querySelector('.auth-notice');
-            const error = footer?.querySelector('.error-msg');
-            if (auth && error) {
-              auth.textContent = agentData.auth ? agentData.auth.action || 'Please log in via the CLI.' : '';
-              error.textContent = !agentData.auth ? agentData.error || '' : '';
-              auth.hidden = !auth.textContent;
-              error.hidden = !error.textContent;
-              footer.hidden = auth.hidden && error.hidden && !footer.querySelector('.version-update-notice');
-            }
+            updateOpenCodeFooter(agentCard, agentData);
             metrics = agentData.usage ? extractOpenCodeMetrics(agentData.usage, agentName) : [];
             const currentIds = metrics.map(metric => metric.metricId);
             if (pinnedMetric?.agent === agentName && !currentIds.includes(pinnedMetric.metricId)) {

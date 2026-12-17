@@ -43,6 +43,20 @@ const timeHelpers = `
     const CYCLE_DURATIONS = ${JSON.stringify(CYCLE_DURATIONS)};
 `;
 
+const cardHelpers = `
+    function updateOpenCodeFooter(agentCard, agentData) {
+      const footer = agentCard?.querySelector('.card-footer');
+      const auth = footer?.querySelector('.auth-notice');
+      const error = footer?.querySelector('.error-msg');
+      if (!auth || !error) return;
+      auth.textContent = agentData.auth ? agentData.auth.action || 'Please log in via the CLI.' : '';
+      error.textContent = !agentData.auth ? agentData.error || '' : '';
+      auth.hidden = !auth.textContent;
+      error.hidden = !error.textContent;
+      footer.hidden = auth.hidden && error.hidden && !footer.querySelector('.version-update-notice');
+    }
+`;
+
 const metricExtractors = `
     // Extract metrics from Claude usage data
     function extractClaudeMetrics(usage, agentId = 'claude') {
@@ -172,5 +186,6 @@ const metricExtractors = `
 module.exports = {
   colorHelpers,
   timeHelpers,
+  cardHelpers,
   metricExtractors
 };
