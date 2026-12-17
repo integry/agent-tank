@@ -207,15 +207,25 @@ ${metricExtractors}
           } else if (provider === 'codex') {
             metrics = extractCodexMetrics(agentData.usage, agentName);
           } else if (provider === 'opencode') {
+            const footer = agentCard?.querySelector('.card-footer');
+            const auth = footer?.querySelector('.auth-notice');
+            const error = footer?.querySelector('.error-msg');
+            if (auth && error) {
+              auth.textContent = agentData.auth ? agentData.auth.action || 'Please log in via the CLI.' : '';
+              error.textContent = !agentData.auth ? agentData.error || '' : '';
+              auth.hidden = !auth.textContent;
+              error.hidden = !error.textContent;
+              footer.hidden = auth.hidden && error.hidden && !footer.querySelector('.version-update-notice');
+            }
             metrics = agentData.usage ? extractOpenCodeMetrics(agentData.usage, agentName) : [];
+            const currentIds = metrics.map(metric => metric.metricId);
+            if (pinnedMetric?.agent === agentName && !currentIds.includes(pinnedMetric.metricId)) {
+              clearPinning();
+            }
             const usage = agentCard?.querySelector('.usage');
             if (usage) {
               const previousIds = Array.from(usage.querySelectorAll('.usage-item[data-metric-id]'))
                 .map(row => row.dataset.metricId);
-              const currentIds = metrics.map(metric => metric.metricId);
-              if (pinnedMetric?.agent === agentName && !currentIds.includes(pinnedMetric.metricId)) {
-                clearPinning();
-              }
               if (previousIds.join() !== currentIds.join()) {
                 usage.innerHTML = formatOpenCodeUsage(agentData.usage || {}, agentName);
               }
@@ -291,6 +301,7 @@ ${metricExtractors}
             };
           }
         }
+        trackedMetric = highestMetric;
         if (highestMetric) {
           // Clear previous highlight
           const prevTracked = document.querySelector('.track-btn.tracking');
@@ -299,7 +310,6 @@ ${metricExtractors}
             const prevRow = document.querySelector('.usage-item.tracking');
             if (prevRow) prevRow.classList.remove('tracking');
           }
-          trackedMetric = highestMetric;
           highlightTrackedMetric();
         }
       }

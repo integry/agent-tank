@@ -537,6 +537,57 @@ describe('dashboard auto-refresh polling', () => {
     expect(dashboard.updatedMetrics).toContainEqual(expect.objectContaining({ metricId: 'go-monthly', percent: 23 }));
   });
 
+  it('resets the actual tracker, browser chrome and text-only footer on last OpenCode credential loss', async () => {
+    tank.agents.clear();
+    const id = 'go';
+    const agent = tank.createAgent({ provider: 'opencode', id });
+    tank.agents.set(id, agent);
+    const auth = { hidden: true, textContent: '' };
+    const error = { hidden: true, textContent: '' };
+    const footer = {
+      hidden: true,
+      querySelector: sel => sel === '.auth-notice' ? auth : sel === '.error-msg' ? error : null,
+    };
+    const card = { ...fakeCard(id), querySelector: sel => sel === '.card-footer' ? footer : null };
+    const dashboard = loadDashboard(handler, [card]);
+    const Notification = jest.fn();
+    Notification.permission = 'granted';
+    Object.assign(dashboard, {
+      Notification, window: { Notification }, originalFavicon: null,
+      localStorage: { getItem: () => null, setItem: jest.fn(), removeItem: jest.fn() },
+      generateDefaultFavicon: jest.fn(), generateProgressFavicon: jest.fn(),
+    });
+    vm.runInContext(monitorScript, dashboard);
+    const old = { agent: id, metricId: 'go-weekly', label: 'Weekly', percent: 99 };
+    dashboard.pinnedMetric = old;
+    dashboard.trackedMetric = old;
+    dashboard.document.title = '99% OpenCode | Agent Tank';
+    dashboard.generateDefaultFavicon.mockClear();
+    agent.auth = { state: 'unauthenticated', action: 'Log in <now>' };
+    agent.error = 'Missing credential';
+
+    await dashboard.performAutoRefresh();
+
+    expect(dashboard.console.error).not.toHaveBeenCalled();
+    expect(dashboard.pinnedMetric).toBeNull();
+    expect(dashboard.trackedMetric).toBeNull();
+    expect(dashboard.document.title).toBe('Agent Tank');
+    expect(dashboard.generateDefaultFavicon).toHaveBeenCalledTimes(1);
+    expect(Notification).not.toHaveBeenCalled();
+    expect(footer.hidden).toBe(false);
+    expect(auth).toEqual({ hidden: false, textContent: 'Log in <now>' });
+    expect(error.hidden).toBe(true);
+
+    agent.auth = null;
+    await dashboard.performAutoRefresh();
+    expect(error).toEqual({ hidden: false, textContent: 'Missing credential' });
+    expect(auth).toEqual({ hidden: true, textContent: '' });
+    agent.error = null;
+    await dashboard.performAutoRefresh();
+    expect(footer.hidden).toBe(true);
+    expect(error).toEqual({ hidden: true, textContent: '' });
+  });
+
   describe('context window and credits rows', () => {
     function addCodexAccount(id, usage) {
       const agent = tank.createAgent({ provider: 'codex', id, alias: id });

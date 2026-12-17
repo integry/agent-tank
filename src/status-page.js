@@ -54,7 +54,14 @@ function renderVersionUpdate(data) {
   return `<div class="version-update-notice">Update available: v${version.current} → v${version.latest}</div>`;
 }
 
-function renderCardFooter(data) {
+function renderCardFooter(data, provider) {
+  if (provider === 'opencode') {
+    const auth = data.auth ? data.auth.action || 'Please log in via the CLI.' : '';
+    const error = data.auth ? '' : data.error || '';
+    const update = renderVersionUpdate(data);
+    const hidden = text => text ? '' : ' hidden';
+    return `<div class="card-footer"${hidden(auth || error || update)}><span class="error-msg"${hidden(error)}>${escapeHtml(error)}</span><div class="auth-notice"${hidden(auth)}>${escapeHtml(auth)}</div>${update}</div>`;
+  }
   const authHtml = data.auth
     ? `<div class="auth-notice">${escapeHtml(data.auth.action || 'Please log in via the CLI.')}</div>`
     : '';
@@ -84,7 +91,7 @@ function renderAgentCard([name, data], options = {}) {
     ? `${providerName} · ${data.alias}`
     : providerName);
   const statusBadgeHtml = renderPublicStatusBadge(data.publicStatus);
-  const footerHtml = renderCardFooter(data);
+  const footerHtml = renderCardFooter(data, provider);
   const refreshArgument = escapeHtml(JSON.stringify(name));
   const historyHtml = options.historyChart ? renderHistoryChart(name) : '';
 

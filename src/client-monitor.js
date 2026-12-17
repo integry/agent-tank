@@ -183,6 +183,7 @@ const monitorScript = `
     // Update favicon with Canvas-generated vertical tank
     function updateFaviconAndTitle() {
       if (!trackedMetric) {
+        document.title = 'Agent Tank';
         generateDefaultFavicon();
         return;
       }

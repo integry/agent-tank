@@ -542,6 +542,10 @@ body.light-mode .progress-bar {
   font-size: 13px;
 }
 
+.error-msg[hidden] {
+  display: none;
+}
+
 .auth-notice {
   font-size: 13px;
   color: #f6ad55;
