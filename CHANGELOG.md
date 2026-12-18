@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- OpenCode Go (`opencode`): 5-hour, weekly and monthly usage, reset times and pace from the OpenCode Go usage API. The key comes from OpenCode 1's `auth.json`, the active OpenCode 2 account in `opencode.db` (read-only, requires `node:sqlite`), or `OPENCODE_GO_API_KEY` for the default account. Signing out of OpenCode 2 never reuses a stale OpenCode 1 login. A workspace without a Go plan is reported as such instead of as a failed login. Use `--agent opencode` or `--agent opencode:alias=/path/to/opencode-data`
+
 ## [0.11.0] - 2026-12-18
 
 ### Verified

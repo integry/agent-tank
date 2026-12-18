@@ -7,16 +7,9 @@ const { formatUsage, formatUsageExtras } = require('./usage-formatters');
 const { normalizeAgentStatus } = require('./usage-normalizer');
 const { clientScript } = require('./client-script');
 const { getStatusBadgeClass, getStatusText } = require('./public-status');
+const { getAgentDisplayName } = require('./agent-names');
 
 const styles = fs.readFileSync(path.join(__dirname, 'status-page.css'), 'utf8');
-const AGENT_DISPLAY_NAMES = {
-  agy: 'Antigravity',
-};
-
-function getAgentDisplayName(name) {
-  if (AGENT_DISPLAY_NAMES[name]) return AGENT_DISPLAY_NAMES[name];
-  return name.charAt(0).toUpperCase() + name.slice(1);
-}
 
 function escapeHtml(value) {
   return String(value)
@@ -61,7 +54,14 @@ function renderVersionUpdate(data) {
   return `<div class="version-update-notice">Update available: v${version.current} → v${version.latest}</div>`;
 }
 
-function renderCardFooter(data) {
+function renderCardFooter(data, provider) {
+  if (provider === 'opencode') {
+    const auth = data.auth ? data.auth.action || 'Please log in via the CLI.' : '';
+    const error = data.auth ? '' : data.error || '';
+    const update = renderVersionUpdate(data);
+    const hidden = text => text ? '' : ' hidden';
+    return `<div class="card-footer"${hidden(auth || error || update)}><span class="error-msg"${hidden(error)}>${escapeHtml(error)}</span><div class="auth-notice"${hidden(auth)}>${escapeHtml(auth)}</div>${update}</div>`;
+  }
   const authHtml = data.auth
     ? `<div class="auth-notice">${escapeHtml(data.auth.action || 'Please log in via the CLI.')}</div>`
     : '';
@@ -87,21 +87,21 @@ function renderAgentCard([name, data], options = {}) {
   const statusClass = data.error ? 'error' : data.isRefreshing ? 'refreshing' : 'ok';
   const icon = agentIcons[provider] || '';
   const providerName = getAgentDisplayName(provider);
-  const displayName = data.alias && data.alias !== provider
+  const displayNameHtml = escapeHtml(data.alias && data.alias !== provider
     ? `${providerName} · ${data.alias}`
-    : providerName;
+    : providerName);
   const statusBadgeHtml = renderPublicStatusBadge(data.publicStatus);
-  const footerHtml = renderCardFooter(data);
+  const footerHtml = renderCardFooter(data, provider);
   const refreshArgument = escapeHtml(JSON.stringify(name));
   const historyHtml = options.historyChart ? renderHistoryChart(name) : '';
 
   return `
-      <div class="agent-card ${statusClass} agent-${escapeHtml(provider)}" data-agent-id="${escapeHtml(name)}">
+      <div class="agent-card ${statusClass} agent-${escapeHtml(provider)}" data-agent-id="${escapeHtml(name)}" data-agent-display-name="${displayNameHtml}">
         <h2 class="agent-heading">
           ${icon}
-          <span>${escapeHtml(displayName)}</span>
+          <span>${displayNameHtml}</span>
           ${statusBadgeHtml}
-          <button class="refresh-icon-btn" onclick="refresh(${refreshArgument}, event)" ${data.isRefreshing ? 'disabled' : ''} title="Refresh ${escapeHtml(displayName)}">
+          <button class="refresh-icon-btn" onclick="refresh(${refreshArgument}, event)" ${data.isRefreshing ? 'disabled' : ''} title="Refresh ${displayNameHtml}">
             ${refreshIcon}
           </button>
         </h2>

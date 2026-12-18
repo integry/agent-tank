@@ -1,8 +1,8 @@
 # Third-party notices
 
-## Grok monochrome icon
+## Grok and OpenCode monochrome icons
 
-The inline Grok path in `src/icons.js` comes from [LobeHub Icons](https://github.com/lobehub/lobe-icons/tree/c71762f85b4eb965f369de91a1063cd5cebbd623): `src/Grok/components/Mono.tsx`.
+The inline Grok and OpenCode paths in `src/icons.js` come from [LobeHub Icons](https://github.com/lobehub/lobe-icons/tree/c71762f85b4eb965f369de91a1063cd5cebbd623): `src/Grok/components/Mono.tsx` and `src/OpenCode/components/Mono.tsx`.
 
 ```text
 MIT License

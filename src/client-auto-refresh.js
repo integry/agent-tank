@@ -1,10 +1,10 @@
 // Client-side JavaScript for auto-refresh system
 // This module exports a string containing the XHR-based auto-refresh code
 
-const { colorHelpers, timeHelpers, metricExtractors } = require('./client-auto-refresh-helpers');
+const { colorHelpers, timeHelpers, cardHelpers, metricExtractors } = require('./client-auto-refresh-helpers');
 const { formatPaceWarning, formatEtaString } = require('./pace-evaluator');
 const { trackIcon } = require('./icons');
-const { getColorClass, getStatusDotClass, usageItem, grokMetricId, formatGrokUsage, resetInfoItem, renderUsageExtras } = require('./usage-formatters');
+const { getColorClass, getStatusDotClass, usageItem, grokMetricId, formatGrokUsage, formatOpenCodeUsage, OPENCODE_WINDOWS, resetInfoItem, renderUsageExtras } = require('./usage-formatters');
 
 const autoRefreshScript = `
     // ===== Auto-Refresh System (XHR-based) =====
@@ -12,6 +12,7 @@ const autoRefreshScript = `
 
 ${colorHelpers}
 ${timeHelpers}
+${cardHelpers}
 ${metricExtractors}
 
     // Shared with the server-side card renderer (src/usage-formatters.js)
@@ -23,6 +24,8 @@ ${metricExtractors}
     ${usageItem.toString()}
     ${grokMetricId.toString()}
     ${formatGrokUsage.toString()}
+    const OPENCODE_WINDOWS = ${JSON.stringify(OPENCODE_WINDOWS)};
+    ${formatOpenCodeUsage.toString()}
     ${resetInfoItem.toString()}
     ${renderUsageExtras.toString()}
 
@@ -183,9 +186,8 @@ ${metricExtractors}
           const agentName = entry.id;
           const agentData = entry.raw || {};
           updateUsageExtras(agentName, entry.context_window || null, entry.credits || null);
-          if (!agentData.usage) continue;
-
           const provider = agentData.provider || agentData.name || agentName;
+          if (!agentData.usage && provider !== 'opencode') continue;
           const agentCard = Array.from(document.querySelectorAll('.agent-card'))
             .find(card => card.dataset.agentId === agentName);
           let metrics = [];
@@ -205,6 +207,21 @@ ${metricExtractors}
             }
           } else if (provider === 'codex') {
             metrics = extractCodexMetrics(agentData.usage, agentName);
+          } else if (provider === 'opencode') {
+            updateOpenCodeFooter(agentCard, agentData);
+            metrics = agentData.usage ? extractOpenCodeMetrics(agentData.usage, agentName) : [];
+            const currentIds = metrics.map(metric => metric.metricId);
+            if (pinnedMetric?.agent === agentName && !currentIds.includes(pinnedMetric.metricId)) {
+              clearPinning();
+            }
+            const usage = agentCard?.querySelector('.usage');
+            if (usage) {
+              const previousIds = Array.from(usage.querySelectorAll('.usage-item[data-metric-id]'))
+                .map(row => row.dataset.metricId);
+              if (previousIds.join() !== currentIds.join()) {
+                usage.innerHTML = formatOpenCodeUsage(agentData.usage || {}, agentName);
+              }
+            }
           }
 
           // Update DOM for each metric
@@ -276,6 +293,7 @@ ${metricExtractors}
             };
           }
         }
+        trackedMetric = highestMetric;
         if (highestMetric) {
           // Clear previous highlight
           const prevTracked = document.querySelector('.track-btn.tracking');
@@ -284,7 +302,6 @@ ${metricExtractors}
             const prevRow = document.querySelector('.usage-item.tracking');
             if (prevRow) prevRow.classList.remove('tracking');
           }
-          trackedMetric = highestMetric;
           highlightTrackedMetric();
         }
       }

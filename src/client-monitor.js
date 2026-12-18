@@ -173,17 +173,25 @@ const monitorScript = `
       }
     }
 
+    // Account IDs are for routing and pinning, not for provider branding.
+    function getTrackedAgentDisplayName(agentId) {
+      const card = Array.from(document.querySelectorAll('.agent-card'))
+        .find(candidate => candidate.dataset.agentId === agentId);
+      return card?.dataset.agentDisplayName || agentId;
+    }
+
     // Update favicon with Canvas-generated vertical tank
     function updateFaviconAndTitle() {
       if (!trackedMetric) {
+        document.title = 'Agent Tank';
         generateDefaultFavicon();
         return;
       }
 
-      const { percent, color, agent, label } = trackedMetric;
+      const { percent, color, agent } = trackedMetric;
 
       // Update page title: XX% Agent | Agent Tank (clean format for squeezed tabs)
-      const agentName = agent === 'agy' ? 'Antigravity' : agent.charAt(0).toUpperCase() + agent.slice(1);
+      const agentName = getTrackedAgentDisplayName(agent);
       document.title = \`\${percent}% \${agentName} | Agent Tank\`;
 
       // Generate favicon using Canvas API
@@ -204,7 +212,7 @@ const monitorScript = `
 
         // Send browser notification
         if ('Notification' in window && Notification.permission === 'granted') {
-          const agentName = agent === 'agy' ? 'Antigravity' : agent.charAt(0).toUpperCase() + agent.slice(1);
+          const agentName = getTrackedAgentDisplayName(agent);
           new Notification('Agent Tank Warning', {
             body: \`\${agentName} \${label} is at \${percent}% usage!\`,
             icon: '/favicon.ico',

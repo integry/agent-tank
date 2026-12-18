@@ -542,6 +542,10 @@ body.light-mode .progress-bar {
   font-size: 13px;
 }
 
+.error-msg[hidden] {
+  display: none;
+}
+
 .auth-notice {
   font-size: 13px;
   color: #f6ad55;
@@ -699,14 +703,16 @@ body.light-mode .status-badge-grey {
 .agent-claude,
 .agent-agy,
 .agent-codex,
-.agent-grok {
+.agent-grok,
+.agent-opencode {
   --agent-bg-subtle: rgba(255, 255, 255, 0.04);
 }
 
 .agent-claude .agent-icon,
 .agent-agy .agent-icon,
 .agent-codex .agent-icon,
-.agent-grok .agent-icon {
+.agent-grok .agent-icon,
+.agent-opencode .agent-icon {
   color: var(--text-tertiary);
   opacity: 0.7;
 }
@@ -714,7 +720,8 @@ body.light-mode .status-badge-grey {
 body.light-mode .agent-claude .agent-icon,
 body.light-mode .agent-agy .agent-icon,
 body.light-mode .agent-codex .agent-icon,
-body.light-mode .agent-grok .agent-icon {
+body.light-mode .agent-grok .agent-icon,
+body.light-mode .agent-opencode .agent-icon {
   color: var(--text-secondary);
   opacity: 0.6;
 }
@@ -723,7 +730,8 @@ body.light-mode .agent-grok .agent-icon {
 .agent-claude,
 .agent-agy,
 .agent-codex,
-.agent-grok {
+.agent-grok,
+.agent-opencode {
   background: var(--bg-card);
 }
 
@@ -731,7 +739,8 @@ body.light-mode .agent-grok .agent-icon {
 body.light-mode .agent-claude,
 body.light-mode .agent-agy,
 body.light-mode .agent-codex,
-body.light-mode .agent-grok {
+body.light-mode .agent-grok,
+body.light-mode .agent-opencode {
   --agent-bg-subtle: rgba(0, 0, 0, 0.02);
 }
 

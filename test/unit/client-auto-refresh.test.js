@@ -28,8 +28,8 @@ function fakeClassList() {
   };
 }
 
-function fakeCard(agentId) {
-  return { dataset: { agentId }, classList: fakeClassList(), querySelector: () => null };
+function fakeCard(agentId, agentDisplayName) {
+  return { dataset: { agentId, agentDisplayName }, classList: fakeClassList(), querySelector: () => null };
 }
 
 async function fetchFromHandler(handler, url) {
@@ -134,10 +134,11 @@ describe('dashboard auto-refresh polling', () => {
         closest: () => null,
       };
     });
+    const cards = buttons.map(({ dataset }) => fakeCard(dataset.agent, `Grok · ${dataset.agent}`));
     const storage = new Map();
     function openDashboard() {
-      const dashboard = loadDashboard(handler, [], [], {
-        querySelectorAll: selector => selector === '.track-btn' ? buttons : [],
+      const dashboard = loadDashboard(handler, cards, [], {
+        querySelectorAll: selector => selector === '.track-btn' ? buttons : selector === '.agent-card' ? cards : [],
         querySelector: selector => buttons.find(btn => selector === `.track-btn[data-metric-id="${btn.dataset.metricId}"]`),
       });
       dashboard.localStorage = {
@@ -152,17 +153,54 @@ describe('dashboard auto-refresh polling', () => {
 
     const dashboard = openDashboard();
     expect(dashboard.trackedMetric).toMatchObject({ agent: 'personal', percent: 42.9 });
-    expect(dashboard.document.title).toBe('42.9% Personal | Agent Tank');
+    expect(dashboard.document.title).toBe('42.9% Grok · personal | Agent Tank');
 
     dashboard.toggleTracking(buttons[0]);
     expect(JSON.parse(storage.get('pinnedMetric'))).toMatchObject({ agent: 'work', percent: 42.1 });
-    expect(dashboard.document.title).toBe('42.1% Work | Agent Tank');
+    expect(dashboard.document.title).toBe('42.1% Grok · work | Agent Tank');
 
     buttons[0].dataset.percent = '42.3';
     const restored = openDashboard();
     expect(restored.trackedMetric).toMatchObject({ agent: 'work', percent: 42.3 });
-    expect(restored.document.title).toBe('42.3% Work | Agent Tank');
+    expect(restored.document.title).toBe('42.3% Grok · work | Agent Tank');
     expect(restored.generateProgressFavicon).toHaveBeenCalledWith(42.3, buttons[0].dataset.color);
+  });
+
+  it('uses provider branding and aliases for automatic and pinned alerts without changing account IDs', async () => {
+    addClaudeAccount('opencode', 'Research', 95);
+    const openCode = tank.createAgent({ provider: 'opencode', id: 'constructor', alias: 'Work' });
+    openCode.usage = { weekly: { percentUsed: 93 } };
+    tank.agents.set('constructor', openCode);
+    const cards = [fakeCard('opencode', 'Claude · Research'), fakeCard('constructor', 'OpenCode · Work')];
+    const buttons = [
+      { agent: 'opencode', metricId: 'opencode-session', percent: 95, label: 'Current session' },
+      { agent: 'constructor', metricId: 'constructor-weekly', percent: 93, label: 'Weekly' },
+    ].map(dataset => ({ dataset, classList: fakeClassList(), closest: () => null }));
+    const storage = new Map();
+    const Notification = jest.fn();
+    Notification.permission = 'granted';
+    const dashboard = loadDashboard(handler, cards, [], {
+      querySelectorAll: selector => selector === '.track-btn' ? buttons : selector === '.agent-card' ? cards : [],
+      querySelector: selector => buttons.find(btn => selector === `.track-btn[data-metric-id="${btn.dataset.metricId}"]`),
+    });
+    dashboard.localStorage = {
+      getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
+    };
+    Object.assign(dashboard, { window: { Notification }, Notification, generateProgressFavicon: jest.fn() });
+    vm.runInContext(monitorScript, dashboard);
+
+    expect(dashboard.document.title).toBe('95% Claude · Research | Agent Tank');
+    expect(Notification.mock.calls[0][1].body).toBe('Claude · Research Current session is at 95% usage!');
+    dashboard.toggleTracking(buttons[1]);
+    expect(dashboard.document.title).toBe('93% OpenCode · Work | Agent Tank');
+    expect(Notification.mock.calls[1][1].body).toBe('OpenCode · Work Weekly is at 93% usage!');
+
+    openCode.usage.weekly.percentUsed = 97;
+    await dashboard.performAutoRefresh();
+    expect(dashboard.document.title).toBe('97% OpenCode · Work | Agent Tank');
+    expect(JSON.parse(storage.get('pinnedMetric'))).toMatchObject({ agent: 'constructor', metricId: 'constructor-weekly', percent: 97 });
+    expect(Notification).toHaveBeenCalledTimes(2);
+    expect(dashboard.console.error).not.toHaveBeenCalled();
   });
 
   it('refreshes and pins weekly Grok and default-model Codex rows independently', async () => {
@@ -266,6 +304,7 @@ describe('dashboard auto-refresh polling', () => {
 
   it.each([
     { provider: 'grok', key: 'weekly', cycle: 'weekly', duration: 7 * day },
+    { provider: 'opencode', key: 'fiveHour', cycle: 'fiveHour', duration: 5 * 3600 },
   ])('distinguishes pace, exhaustion and reset on the $provider card', async ({ provider, key, cycle, duration }) => {
     const id = 'quota-account';
     const agent = tank.createAgent({ provider, id });
@@ -443,6 +482,110 @@ describe('dashboard auto-refresh polling', () => {
     await dashboard.performAutoRefresh();
 
     expect(dashboard.trackedMetric).toMatchObject({ metricId: 'work-session', agent: 'work', percent: 64 });
+  });
+
+  it('updates OpenCode Go quota metrics using the ids the card renders', async () => {
+    const agent = tank.createAgent({ provider: 'opencode', id: 'go' });
+    agent.usage = {
+      fiveHour: { percentUsed: 30, percentLeft: 70, resetsAt: '2026-12-10T14:00:00Z', resetsIn: '2h', label: '5h limit' },
+      weekly: { percentUsed: 85, percentLeft: 15, resetsAt: '2026-12-13T12:00:00Z', resetsIn: '3d', label: 'Weekly limit' },
+      monthly: { percentUsed: 50, percentLeft: 50, resetsAt: '2026-12-25T12:00:00Z', resetsIn: '15d', label: 'Monthly limit' },
+    };
+    agent.lastUpdated = new Date().toISOString();
+    tank.agents.set('go', agent);
+    const dashboard = loadDashboard(handler, [fakeCard('go')]);
+
+    await dashboard.performAutoRefresh();
+
+    const goMetrics = dashboard.updatedMetrics
+      .filter(m => m.agent === 'go')
+      .map(m => [m.metricId, m.percent, m.cycle]);
+    expect(goMetrics).toEqual([
+      ['go-5h', 30, 'fiveHour'],
+      ['go-weekly', 85, 'weekly'],
+      ['go-monthly', 50, 'monthly'],
+    ]);
+    expect(vm.runInContext('CYCLE_DURATIONS.monthly', dashboard)).toBe(30 * 24 * 60 * 60);
+  });
+
+  it('clears stale OpenCode rows and pin after usage disappears and shows fresh rows when it returns', async () => {
+    const id = 'go';
+    const agent = tank.createAgent({ provider: 'opencode', id });
+    const usage = {
+      innerHTML: '',
+      querySelectorAll: () => [...usage.innerHTML.matchAll(/class="usage-item[^"]*"[^>]*data-metric-id="([^"]+)"/g)]
+        .map(match => ({ dataset: { metricId: match[1] } })),
+    };
+    const card = { ...fakeCard(id), querySelector: sel => sel === '.usage' ? usage : null };
+    tank.agents.set(id, agent);
+    const dashboard = loadDashboard(handler, [card]);
+
+    agent.usage = { weekly: { percentUsed: 85 } };
+    usage.innerHTML = formatUsage('opencode', agent.usage, { agentId: id });
+    expect(usage.querySelectorAll()).toHaveLength(1);
+    dashboard.pinnedMetric = { agent: id, metricId: 'go-weekly' };
+    dashboard.clearPinning = jest.fn(() => { dashboard.pinnedMetric = null; });
+    agent.usage = null;
+    await dashboard.performAutoRefresh();
+    expect(dashboard.console.error).not.toHaveBeenCalled();
+    expect(usage.innerHTML).toBe('');
+    expect(dashboard.clearPinning).toHaveBeenCalledTimes(1);
+
+    agent.usage = { monthly: { percentUsed: 23 } };
+    await dashboard.performAutoRefresh();
+    expect(usage.innerHTML).toBe(formatUsage('opencode', agent.usage, { agentId: id }));
+    expect(dashboard.updatedMetrics).toContainEqual(expect.objectContaining({ metricId: 'go-monthly', percent: 23 }));
+  });
+
+  it('resets the actual tracker, browser chrome and text-only footer on last OpenCode credential loss', async () => {
+    tank.agents.clear();
+    const id = 'go';
+    const agent = tank.createAgent({ provider: 'opencode', id });
+    tank.agents.set(id, agent);
+    const auth = { hidden: true, textContent: '' };
+    const error = { hidden: true, textContent: '' };
+    const footer = {
+      hidden: true,
+      querySelector: sel => sel === '.auth-notice' ? auth : sel === '.error-msg' ? error : null,
+    };
+    const card = { ...fakeCard(id), querySelector: sel => sel === '.card-footer' ? footer : null };
+    const dashboard = loadDashboard(handler, [card]);
+    const Notification = jest.fn();
+    Notification.permission = 'granted';
+    Object.assign(dashboard, {
+      Notification, window: { Notification }, originalFavicon: null,
+      localStorage: { getItem: () => null, setItem: jest.fn(), removeItem: jest.fn() },
+      generateDefaultFavicon: jest.fn(), generateProgressFavicon: jest.fn(),
+    });
+    vm.runInContext(monitorScript, dashboard);
+    const old = { agent: id, metricId: 'go-weekly', label: 'Weekly', percent: 99 };
+    dashboard.pinnedMetric = old;
+    dashboard.trackedMetric = old;
+    dashboard.document.title = '99% OpenCode | Agent Tank';
+    dashboard.generateDefaultFavicon.mockClear();
+    agent.auth = { state: 'unauthenticated', action: 'Log in <now>' };
+    agent.error = 'Missing credential';
+
+    await dashboard.performAutoRefresh();
+
+    expect(dashboard.console.error).not.toHaveBeenCalled();
+    expect(dashboard.pinnedMetric).toBeNull();
+    expect(dashboard.trackedMetric).toBeNull();
+    expect(dashboard.document.title).toBe('Agent Tank');
+    expect(dashboard.generateDefaultFavicon).toHaveBeenCalledTimes(1);
+    expect(Notification).not.toHaveBeenCalled();
+    expect(footer.hidden).toBe(false);
+    expect(auth).toEqual({ hidden: false, textContent: 'Log in <now>' });
+    expect(error.hidden).toBe(true);
+
+    agent.auth = null;
+    await dashboard.performAutoRefresh();
+    expect(error).toEqual({ hidden: false, textContent: 'Missing credential' });
+    expect(auth).toEqual({ hidden: true, textContent: '' });
+    agent.error = null;
+    await dashboard.performAutoRefresh();
+    expect(footer.hidden).toBe(true);
+    expect(error).toEqual({ hidden: true, textContent: '' });
   });
 
   describe('context window and credits rows', () => {

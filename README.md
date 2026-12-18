@@ -10,6 +10,7 @@ It supports:
 - Antigravity CLI
 - OpenAI Codex
 - Grok Build
+- OpenCode Go
 
 ## How It Gets the Data
 
@@ -21,6 +22,7 @@ Agent Tank reads usage directly from the local CLI tools you already use. It lau
 - Antigravity: runs `/usage`
 - Codex: prefers JSON-RPC `account/rateLimits/read`, falls back to `/status`
 - Grok Build: checks the subscription billing endpoint for xAI accounts or runs `grok usage --json` for unified CLI sessions
+- OpenCode Go: reads the OpenCode Go usage endpoint with the key from your OpenCode login
 
 What it does not do:
 
@@ -93,9 +95,9 @@ node bin/agent-tank.js --help                 # full option list
 
 Prerequisites:
 
-- **Node.js 18+** (usage history needs **Node.js 22.5+** for the built-in `node:sqlite`; on older runtimes history is disabled with a warning)
+- **Node.js 18+**. Usage history needs `node:sqlite` (**Node.js 22.13+** unflagged on the 22.x line, or **22.5–22.12** with `--experimental-sqlite`). Without it, history is disabled with a warning. [OpenCode 2 logins](#opencode-go) also need SQLite's read-only support.
 - `node-pty` is a native module, so `npm install` needs **Python 3.8+** and **C/C++ build tools**. See [Installation Notes](#installation-notes) if the build fails.
-- At least one supported CLI installed and authenticated on your `PATH` (`claude`, `agy`, `codex`, or `grok`).
+- At least one supported CLI installed and authenticated on your `PATH` (`claude`, `agy`, `codex`, or `grok`), or an OpenCode Go login.
 
 Other useful scripts:
 
@@ -176,6 +178,7 @@ agent-tank --refresh-cooldown 60
 | Antigravity | PTY `/usage` | Per-model quota availability and reset windows when reported |
 | Codex | JSON-RPC preferred, PTY fallback | 5-hour limits, weekly limits, model/account info |
 | Grok Build | Subscription billing API or local CLI | Weekly or monthly usage, reset time and pace when available |
+| OpenCode Go | OpenCode Go usage API | 5-hour, weekly and monthly usage, reset times and pace |
 
 ## Basic Usage
 
@@ -410,6 +413,38 @@ tokens to the usage subprocess. If no active login remains or billing
 rejects the selected account, the monitor keeps the previous reading with an
 error. A rejected request is never retried with another account. Once Grok
 rotates the credentials, the next check picks them up without a restart. If necessary, run `grok login` for that account.
+
+## OpenCode Go
+
+Use `agent-tank --agent opencode --once --json` for your default OpenCode
+login, or `--agent opencode:work=/srv/accounts/opencode-work` for a directory
+holding that account's `auth.json` and/or `opencode.db`. A `~/.config/opencode`
+path also reads its sibling `~/.local/share/opencode`. Log in with
+`opencode auth login` and choose OpenCode Go.
+
+Agent Tank finds the OpenCode Go key in either OpenCode version:
+
+- OpenCode 1 saves it in `~/.local/share/opencode/auth.json`
+  (`$XDG_DATA_HOME/opencode` when set).
+- OpenCode 2 imports that file once into `opencode.db` in the same directory
+  and saves later logins only there. Agent Tank picks the active OpenCode Go
+  account, as OpenCode does. If an XDG account has two usable databases,
+  an active Go record wins over an inactive one. A logout or unreadable
+  database is not a reason to use another account's key or legacy `auth.json`.
+  Set `OPENCODE_DB` if you moved the default account's database. With
+  `OPENCODE_DB=:memory:`, Agent Tank cannot read a saved login and will not
+  use a legacy file. Use a persistent login or set `OPENCODE_GO_API_KEY`.
+- Reading an existing credential database needs `node:sqlite` with read-only
+  support (Node.js 22.13+ on the 22.x line, or 22.12 with `--experimental-sqlite`). If the database
+  can't be checked, Agent Tank reports that instead of guessing that a
+  legacy key is still active. OpenCode 1 JSON-only accounts and explicit
+  environment keys do not need SQLite.
+
+Agent Tank opens the database read-only and never changes either file.
+`OPENCODE_GO_API_KEY` overrides both for the default account only; a named
+account never falls back to the default login. An OpenCode workspace without a
+Go plan is reported as "No OpenCode Go subscription in this OpenCode
+workspace"; logging in again does not change that.
 
 ## Antigravity
 
@@ -674,8 +709,8 @@ for the canonical shape.
 - `~/.agent-tank/history.json` is no longer read or written, and its contents
   are **not migrated**. History starts empty in `~/.agent-tank/history.db`
   (change it with `--history-db`). You can delete the old JSON file.
-- History needs **Node.js 22.5+** (`node:sqlite`). On older Node versions
-  Agent Tank still runs, logs one warning, and reports `store: "none"`.
+- History needs `node:sqlite` (see [prerequisites](#run-from-source)). Without
+  it, Agent Tank still runs, logs one warning, and reports `store: "none"`.
 - `GET /history/:id` now returns `{ agent, store, retention_days, series }`
   with one series per metric, instead of a list of snapshots. See
   [Usage History and Pace](#usage-history-and-pace).
@@ -776,7 +811,7 @@ to the `usage_metrics` table:
 | Column | Description |
 |---|---|
 | `agent_id` | Configured account id (e.g. `claude`, `work`) |
-| `provider` | Provider key (`claude`, `agy`, `codex`, `grok`) |
+| `provider` | Provider key (`claude`, `agy`, `codex`, `grok`, `opencode`) |
 | `metric_key` | Stable series id, e.g. `session`, `weeklyAll`, `fiveHour`, `model:Gemini · Weekly Limit`, `GPT-5.3-Codex-Spark:fiveHour`; Codex also records `contextUsedPercent` (context window utilisation) and `credits` (credit balance) |
 | `metric_label` | Human-readable label (may change without forking the series) |
 | `model`, `cycle` | Model (group) the limit applies to, and `session` / `five_hour` / `weekly` / `monthly` |
@@ -801,7 +836,7 @@ agent-tank --no-history                 # disable history recording
 agent-tank --no-history-chart           # keep recording, hide the dashboard sparkline
 ```
 
-`node:sqlite` requires Node.js 22.5+. On older runtimes Agent Tank logs one
+If the running Node.js does not provide `node:sqlite`, Agent Tank logs one
 warning at startup, keeps running without history, and reports
 `"store": "none"` on `GET /config` and `GET /history`. The same is reported
 when history is disabled with `--no-history`.
@@ -901,6 +936,7 @@ You need at least one supported CLI installed and authenticated.
   - `/usage` command support required
 - OpenAI Codex as `codex`
 - Grok Build as `grok` (use `--agent grok`; [unified logins](#grok-build) need the JSON quota command)
+- OpenCode 1 or 2 with an [OpenCode Go](#opencode-go) login (no CLI needed at check time)
 
 Useful checks:
 

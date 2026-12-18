@@ -43,6 +43,20 @@ const timeHelpers = `
     const CYCLE_DURATIONS = ${JSON.stringify(CYCLE_DURATIONS)};
 `;
 
+const cardHelpers = `
+    function updateOpenCodeFooter(agentCard, agentData) {
+      const footer = agentCard?.querySelector('.card-footer');
+      const auth = footer?.querySelector('.auth-notice');
+      const error = footer?.querySelector('.error-msg');
+      if (!auth || !error) return;
+      auth.textContent = agentData.auth ? agentData.auth.action || 'Please log in via the CLI.' : '';
+      error.textContent = !agentData.auth ? agentData.error || '' : '';
+      auth.hidden = !auth.textContent;
+      error.hidden = !error.textContent;
+      footer.hidden = auth.hidden && error.hidden && !footer.querySelector('.version-update-notice');
+    }
+`;
+
 const metricExtractors = `
     // Extract metrics from Claude usage data
     function extractClaudeMetrics(usage, agentId = 'claude') {
@@ -142,10 +156,36 @@ const metricExtractors = `
       }
       return metrics;
     }
+
+    // Extract metrics from OpenCode Go usage data (ids match formatOpenCodeUsage)
+    function extractOpenCodeMetrics(usage, agentId = 'opencode') {
+      const metrics = [];
+      const windows = [
+        { key: 'fiveHour', label: '5h limit', slug: '5h', cycle: 'fiveHour' },
+        { key: 'weekly', label: 'Weekly', slug: 'weekly', cycle: 'weekly' },
+        { key: 'monthly', label: 'Monthly', slug: 'monthly', cycle: 'monthly' }
+      ];
+      for (const { key, label, slug, cycle } of windows) {
+        const data = usage[key];
+        if (!data) continue;
+        metrics.push({
+          metricId: \`\${agentId}-\${slug}\`,
+          agent: agentId,
+          label,
+          percent: data.percentUsed ?? 0,
+          resetsIn: data.resetsIn || '',
+          resetsAt: data.resetsAt || '',
+          paceEval: data.paceEval,
+          cycle
+        });
+      }
+      return metrics;
+    }
 `;
 
 module.exports = {
   colorHelpers,
   timeHelpers,
+  cardHelpers,
   metricExtractors
 };
