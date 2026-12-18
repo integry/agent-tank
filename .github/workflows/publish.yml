@@ -1,0 +1,80 @@
+name: Publish to npm
+
+# Publishing a GitHub release (tag vX.Y.Z) publishes the same version to npm.
+# npm trusts this workflow through Trusted Publishing (OIDC): no npm token is stored.
+# One-time setup on npmjs.com: agent-tank > Settings > Trusted Publisher >
+# GitHub Actions, organization "integry", repository "agent-tank", workflow "publish.yml".
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to publish, e.g. v0.11.0'
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+
+      # Trusted Publishing needs npm 11.5.1 or later.
+      - name: Update npm
+        run: npm install -g npm@^11.5.1
+
+      - name: Check the tag matches package.json
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::Tag $TAG does not match package.json version $VERSION"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Skip a version that is already on npm
+        id: published
+        run: |
+          if npm view "agent-tank@$VERSION" version >/dev/null 2>&1; then
+            echo "agent-tank@$VERSION is already on npm; nothing to publish."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies
+        if: steps.published.outputs.exists != 'true'
+        run: npm ci
+
+      - name: Lint
+        if: steps.published.outputs.exists != 'true'
+        run: npm run lint -- --max-warnings 0
+
+      - name: Unit tests
+        if: steps.published.outputs.exists != 'true'
+        run: npm run test:unit
+
+      - name: Publish
+        if: steps.published.outputs.exists != 'true'
+        run: npm publish --access public

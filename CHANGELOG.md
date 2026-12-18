@@ -10,10 +10,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - OpenCode Go (`opencode`): 5-hour, weekly and monthly usage, reset times and pace from the OpenCode Go usage API. The key comes from OpenCode 1's `auth.json`, the active OpenCode 2 account in `opencode.db` (read-only, requires `node:sqlite`), or `OPENCODE_GO_API_KEY` for the default account. Signing out of OpenCode 2 never reuses a stale OpenCode 1 login. A workspace without a Go plan is reported as such instead of as a failed login. Use `--agent opencode` or `--agent opencode:alias=/path/to/opencode-data`
+
+## [0.11.0] - 2026-12-18
+
+### Verified
+
+Verified with the following agent versions (versions checked on 2026-12-17):
+
+- Claude Code `2.1.352`
+- Antigravity CLI (`agy`) `1.5.32`
+- Codex CLI `0.178.0`
+- Grok Build `2.0.21`
+
+### Added
+
 - Grok Build (`grok`): weekly or monthly subscription usage, reset time and pace. xAI logins are read from the billing endpoint; unified Grok 2 (`cursor::session`) logins run `grok usage --json` in a temporary home that receives only the selected session's access key, never its refresh token. Grok keeps ownership of login and token renewal: each check rereads `auth.json`, keeps the last reading on failure and picks up rotated credentials without a restart. Use `--agent grok` or `--agent grok:alias=/path/to/grok-home`. Grok's background service is unpacked once into `~/.agent-tank/grok-runtime` (about 390 MB) and reused by every check
+
+### Changed
+
+- Dashboard: Grok cards use the Grok brand mark (LobeHub Icons, MIT; see `THIRD-PARTY-NOTICES.md`) and the same muted card and icon styling as the other providers
+- Dashboard: an exhausted Grok quota shows "limit reached" instead of a pace warning or "runs out in now". A Grok quota at 99.99% is no longer rounded up to a full one
+- Dashboard: the provider status badge is hidden when there is nothing to report (no status page, not fetched yet, or unreadable) instead of showing "Unknown"
 
 ### Fixed
 
+- Dashboard: "Resets in", the reset time and the pace warning no longer wrap word by word on narrow cards; a warning that does not fit moves below the time
+- Claude: a rate limit or session error is no longer hidden when the usage screen comes back empty, including a 429 after a 401 retry, and a check that returns no usage keeps the last known values instead of clearing them ([#113](https://github.com/integry/agent-tank/pull/113))
 - macOS: background usage polling no longer exhausts the system PTY pool. node-pty 1.1.0 leaked a `/dev/ptmx` descriptor on every spawn (two when a launch failed), so after enough refreshes other apps could not open a terminal and launches failed with `posix_spawnp failed.`. node-pty is now pinned to `1.2.0-beta.19`, which closes them ([#107](https://github.com/integry/agent-tank/issues/107)). If you hit this, restart Agent Tank once after upgrading to release the descriptors it already holds
 
 ## [0.10.0] - 2026-10-17

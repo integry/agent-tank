@@ -172,3 +172,9 @@ describe('ClaudeAgent', () => {
 | `npm run lint` | Check code style |
 | `npm start` | Start the server |
 | `npm run dev` | Development mode |
+
+## Releasing
+
+1. Bump `version` in `package.json` and `package-lock.json`, and move the `[Unreleased]` CHANGELOG entries under the new version with today's date.
+2. Merge to `main`, then create a GitHub release with tag `vX.Y.Z` on that commit.
+3. Publishing the release runs `.github/workflows/publish.yml`, which checks the tag matches `package.json`, runs lint and unit tests and publishes to npm via Trusted Publishing. Rerun it for an existing tag from the Actions tab (`workflow_dispatch`).
