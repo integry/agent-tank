@@ -25,6 +25,7 @@ const PROVIDER_FAMILIES = Object.freeze({
   grok: 'grok',
   codex: 'codex',
   agy: 'antigravity',
+  opencode: 'opencode',
 });
 
 /**
@@ -357,6 +358,42 @@ function codexCredits(usage) {
 }
 
 // ---------------------------------------------------------------------------
+// OpenCode Go
+// ---------------------------------------------------------------------------
+
+const OPENCODE_SECTIONS = [
+  { key: 'fiveHour', type: 'five_hour', label: '5h limit' },
+  { key: 'weekly', type: 'weekly', label: 'Weekly limit' },
+  { key: 'monthly', type: 'monthly', label: 'Monthly limit' },
+];
+
+/** @returns {CanonicalWindow[]} Windows for raw OpenCode Go `usage` */
+function normalizeOpencodeWindows(usage, context) {
+  const windows = [];
+  for (const { key, type, label } of OPENCODE_SECTIONS) {
+    const entry = usage[key];
+    if (!entry) continue;
+    const window = buildWindow({
+      type,
+      label: entry.label || label,
+      model: null,
+      usedPercent: entry.percentUsed,
+      remainingPercent: entry.percentLeft,
+      resetsAt: entry.resetsAt,
+      resetsInSeconds: entry.resetsInSeconds,
+      entry,
+    }, context);
+    if (window) windows.push(window);
+  }
+  return windows;
+}
+
+function opencodePlan(agentStatus) {
+  const plan = agentStatus.metadata?.plan;
+  return plan ? String(plan).toLowerCase() : 'go';
+}
+
+// ---------------------------------------------------------------------------
 // Context window
 // ---------------------------------------------------------------------------
 
@@ -389,6 +426,7 @@ const NORMALIZERS = {
   agy: { windows: normalizeAgyWindows, plan: agyPlan, credits: () => null },
   grok: { windows: (usage, context) => limitWindowsFor(usage, null, context, GROK_SECTIONS), plan: codexPlan, credits: () => null },
   codex: { windows: normalizeCodexWindows, plan: codexPlan, credits: codexCredits },
+  opencode: { windows: normalizeOpencodeWindows, plan: opencodePlan, credits: () => null },
 };
 
 function deriveStatus(agentStatus) {
@@ -460,6 +498,7 @@ module.exports = {
   normalizeClaudeWindows,
   normalizeAgyWindows,
   normalizeCodexWindows,
+  normalizeOpencodeWindows,
   normalizePace,
   normalizeContextWindow,
   resolveResetsAt,

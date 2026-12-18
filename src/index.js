@@ -7,6 +7,7 @@ const { ClaudeAgent } = require('./agents/claude.js');
 const { AgyAgent } = require('./agents/agy.js');
 const { GrokAgent } = require('./agents/grok.js');
 const { CodexAgent } = require('./agents/codex.js');
+const { OpenCodeAgent } = require('./agents/opencode.js');
 const { discoverAgents } = require('./discovery.js');
 const { fetchPublicStatus } = require('./public-status.js');
 const { createServer, displayServerBanner } = require('./server.js');
@@ -360,6 +361,9 @@ class AgentTank {
         break;
       case 'codex':
         agent = new CodexAgent({ configPath: spec.configPath });
+        break;
+      case 'opencode':
+        agent = new OpenCodeAgent({ configPath: spec.configPath });
         break;
       default:
         logger.warn(`Unknown agent: ${spec.provider}`);

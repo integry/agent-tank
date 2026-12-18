@@ -76,6 +76,12 @@ function attachCodexPace(usage) {
   }
 }
 
+function attachOpencodePace(usage) {
+  attachPaceToData(usage.fiveHour, 'percentUsed', 'fiveHour');
+  attachPaceToData(usage.weekly, 'percentUsed', 'weekly');
+  attachPaceToData(usage.monthly, 'percentUsed', 'monthly');
+}
+
 /**
  * Attach pace evaluation data to usage metrics based on agent type.
  * @param {string} agentName - Name of the agent
@@ -96,6 +102,9 @@ function attachPaceEvaluation(agentName, usage) {
     case 'codex':
       attachCodexPace(usage);
       break;
+    case 'opencode':
+      attachOpencodePace(usage);
+      break;
   }
 }
 
@@ -104,5 +113,6 @@ module.exports = {
   attachClaudePace,
   attachAgyPace,
   attachCodexPace,
+  attachOpencodePace,
   attachPaceToData
 };

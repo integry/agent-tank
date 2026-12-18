@@ -515,7 +515,7 @@ describe('usage-normalizer', () => {
     });
 
     it('registers a normalizer for every built-in provider', () => {
-      expect(Object.keys(NORMALIZERS).sort()).toEqual(['agy', 'claude', 'codex', 'grok']);
+      expect(Object.keys(NORMALIZERS).sort()).toEqual(['agy', 'claude', 'codex', 'grok', 'opencode']);
     });
 
     it('survives a JSON round trip unchanged', () => {
