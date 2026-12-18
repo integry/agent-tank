@@ -49,6 +49,12 @@ function getStatusDotClass(value) {
   return 'status-red';
 }
 
+// Keep two decimal places without turning an almost-full quota into a full one.
+function roundQuotaPercentUsed(percent) {
+  const max = percent >= 100 ? 100 : 99.99;
+  return Math.min(max, Math.round(Math.max(0, percent) * 100) / 100);
+}
+
 function resetInfoItem(resetsIn, originalValue, cycleType, options = {}) {
   const { paceData = null } = options;
   // Always render the wrapper so XHR updates can show/hide it dynamically.
@@ -339,6 +345,7 @@ module.exports = {
   renderUsageExtras,
   usageItem,
   resetInfoItem,
+  roundQuotaPercentUsed,
   parseResetsInToSeconds,
   CYCLE_DURATIONS
 };

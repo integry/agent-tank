@@ -125,6 +125,13 @@ ${metricExtractors}
             const resetValue = resetWrapper.querySelector('.usage-value');
             if (resetValue) {
               resetValue.textContent = resetsIn;
+              const pace = metric.paceEval;
+              if (pace?.isExhausted || (Number.isFinite(pace?.paceRatio) && pace.isBurningFast)) {
+                const { paceRatio, etaSeconds, isBurningFast, isExhausted } = pace;
+                resetValue.insertAdjacentHTML('beforeend', formatPaceWarning({
+                  paceRatio, isBurningFast, isExhausted, etaSeconds: Number.isFinite(etaSeconds) ? etaSeconds : null
+                }));
+              }
             }
             // Update time progress bar
             const timeProgressFill = resetWrapper.querySelector('.time-progress-fill');
